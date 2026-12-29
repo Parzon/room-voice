@@ -2,7 +2,6 @@
 
 import secrets
 import socket
-import threading
 import time
 from dataclasses import replace
 
@@ -178,16 +177,24 @@ def test_a_link_that_breaks_while_the_recording_is_sent():
         assert body.said == ["It is ten."]
 
 
-def test_a_link_that_is_gone_for_a_moment_while_the_answer_is_made():
+def test_a_link_that_is_gone_for_a_moment_while_the_answer_plays():
     with (
         Pretend([Answer(("One.", "Two.", "Three."), between=0.4)]) as pretend,
         Link(pretend.port, delay=0.05) as link,
     ):
         pretend.address = link.address
-        threading.Timer(0.5, link.go_down).start()
-        threading.Timer(1.2, link.come_back).start()
         body = Body()
-        assert answering(link.address, body).ask(spoken(), Interruption()) == Outcome()
+
+        def play(sound, text, stop):
+            if text == "One.":
+                link.go_down()
+                time.sleep(0.6)
+                link.come_back()
+            return body.play(sound, text, stop)
+
+        mouth = replace(body.mouth(), play=play)
+        orchestrator = Orchestrator(link.address, "room", "room")
+        assert Answering(orchestrator, mouth, packed=as_wav).ask(spoken(), Interruption()) == Outcome()
         assert body.said == ["One.", "Two.", "Three."]
 
 
@@ -219,3 +226,13 @@ def test_a_sound_that_is_no_sound_is_an_error_in_words():
         pytest.raises(OrchestratorError, match="cannot play"),
     ):
         ask(pretend, Body())
+
+
+def test_a_question_that_becomes_background_work_is_let_go_and_not_stopped():
+    with Pretend([Answer(("I am on it. I will tell you.",), kind="work")]) as pretend:
+        body = Body()
+        stop = Interruption()
+        assert answering(pretend.address, body).ask(spoken(), stop) == Outcome()
+        stop.set()
+        assert body.said == ["I am on it. I will tell you."]
+        assert not any(request.endswith("/stop") for request in pretend.requests)

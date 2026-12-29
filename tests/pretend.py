@@ -22,6 +22,7 @@ class Answer:
     between: float = 0.0
     sound_seconds: float = 0.5
     sound: bytes | None = None
+    kind: str = "turn"
 
 
 @dataclass
@@ -66,14 +67,15 @@ class Pretend:
         return {
             "id": turn_id,
             "version": 1 + len(ready) + whole,
-            "state": answer.state if whole else "working",
+            "state": answer.state if whole and answer.kind == "turn" else "working",
+            "kind": answer.kind,
             "heard": answer.heard,
             "text": " ".join(answer.sentences[n] for n in ready),
             "sounds": [
                 {"n": n, "seconds": answer.sound_seconds, "text": answer.sentences[n], "kind": "answer"}
                 for n in ready
             ],
-            "sounds_complete": whole,
+            "sounds_complete": whole and answer.kind == "turn",
             "confirm": answer.confirm if whole else None,
         }
 

@@ -59,7 +59,11 @@ class Link:
             except OSError:
                 return
             self.connections += 1
-            server = socket.create_connection(("127.0.0.1", self._target))
+            try:
+                server = socket.create_connection(("127.0.0.1", self._target))
+            except OSError:
+                room.close()
+                continue
             self._pairs.append((room, server))
             threading.Thread(target=self._pass_on, args=(room, server, True), daemon=True).start()
             threading.Thread(target=self._pass_on, args=(server, room, False), daemon=True).start()

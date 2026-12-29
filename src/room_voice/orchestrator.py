@@ -69,6 +69,8 @@ class Turn:
     sounds_complete: bool
     confirm_text: str
     needs_tap: bool
+    in_background: bool = False
+    """It goes on as work of its own; its result comes as news."""
 
     @property
     def is_over(self) -> bool:
@@ -220,10 +222,29 @@ class Orchestrator:
         self, method: str, path: str, body: bytes = b"", kind: str = "", wait_seconds: float = 0.0
     ) -> bytes:
         with self._lock:
-            connection = self._fresh()
-        connection = connection or self._connect()
+            open_already = self._fresh()
+        may_repeat = not path.startswith("/api/hear") or self.remembers_keys
+        if open_already is not None and may_repeat:
+            try:
+                return self._ask_over(open_already, method, path, body, kind, wait_seconds)
+            except (UnreachableError, UnsureError):
+                open_already = (
+                    None  # the other side closes a connection after a while: that is no trouble yet
+                )
+        connection = open_already or self._connect()
+        return self._ask_over(connection, method, path, body, kind, wait_seconds)
+
+    def _ask_over(
+        self,
+        connection: http.client.HTTPConnection,
+        method: str,
+        path: str,
+        body: bytes,
+        kind: str,
+        wait_seconds: float,
+    ) -> bytes:
         connection.sock.settimeout(ANSWER_SECONDS + wait_seconds)
-        headers = {"X-Orchestrator": "1", "Origin": f"{self._scheme}://{self._place}"}
+        headers = {"Host": self._place, "X-Orchestrator": "1", "Origin": f"{self._scheme}://{self._place}"}
         if method == "POST":
             headers |= {"Content-Type": kind}
         try:
@@ -291,6 +312,7 @@ def read_turn(data: Mapping[str, Any], id_key: str = "id") -> Turn:
             sounds_complete=data.get("sounds_complete") is True,
             confirm_text=_text(confirm, "text") if confirm else "",
             needs_tap=bool(confirm) and confirm.get("tap") is not False,
+            in_background=data.get("kind") == "work",
         )
     except (AttributeError, TypeError, ValueError) as error:
         raise OrchestratorError("The orchestrator answered something that I do not understand.") from error

@@ -115,7 +115,7 @@ class Answering:
                 if number == SEND_TRIES - 1 or stop.is_set():
                     raise
                 self._pause(RETRY_SECONDS[number])
-        return self._follow(turn, stop, recording.ask.last_try, self._orchestrator.played)
+        return self._follow(turn, stop, recording.ask.last_try, True, self._orchestrator.played)
 
     def tell(self, news: News, stop: Interruption) -> Outcome:
         """Speak a piece of news that this device has claimed."""
@@ -123,22 +123,27 @@ class Answering:
         def played(_: str, n: int, event: str) -> None:
             self._orchestrator.news_played(news.n, n, event)
 
-        return self._follow(news.turn, stop, False, played)
+        return self._follow(news.turn, stop, False, False, played)
 
     def _follow(
-        self, turn: Turn, stop: Interruption, last_try: bool, played: Callable[[str, int, str], None]
+        self,
+        turn: Turn,
+        stop: Interruption,
+        last_try: bool,
+        lets_go: bool,
+        played: Callable[[str, int, str], None],
     ) -> Outcome:
         found: queue.Queue[Collected] = queue.Queue()
         latest = turn
         shown = False
 
         def stop_turn() -> None:
-            if not latest.is_over:
+            if not latest.is_over and not latest.in_background:
                 self._mouth.report(lambda: self._orchestrator.stop(turn.id))
 
         stop.when_set(stop_turn)
         threading.Thread(
-            target=self._collect, args=(turn, stop, found.put), name="collect", daemon=True
+            target=self._collect, args=(turn, lets_go, stop, found.put), name="collect", daemon=True
         ).start()
         while not stop.is_set():
             try:
@@ -173,8 +178,13 @@ class Answering:
         if self._mouth.play(sound, text, stop):
             self._mouth.report(lambda: played(turn_id, n, "ended"))
 
-    def _collect(self, turn: Turn, stop: Interruption, give: Callable[[Collected], None]) -> None:
-        """Give each state of the turn, then its new sentences, and None after the last one."""
+    def _collect(
+        self, turn: Turn, lets_go: bool, stop: Interruption, give: Callable[[Collected], None]
+    ) -> None:
+        """Give each state of the turn, then its new sentences, and None after the last one.
+
+        With `lets_go`, a question that became work in the background ends here: whoever asked may ask the next thing.
+        """
         collected = 0
         try:
             while not stop.is_set():
@@ -185,7 +195,7 @@ class Answering:
                         return
                     give((sentence.text, sentence.n, unpack(data)))
                     collected += 1
-                if turn.is_over:
+                if turn.is_over or (turn.in_background and lets_go):
                     give(None)
                     return
                 turn = self._newer(turn, stop)
