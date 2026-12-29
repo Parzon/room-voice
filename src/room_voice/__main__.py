@@ -13,19 +13,16 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from room_voice import __version__, login
+from room_voice import __version__, login, upkeep
 from room_voice.agent import serve
 from room_voice.audio import Audio, AudioError
 from room_voice.conversation import Conversation, Manner
 from room_voice.models import ModelError, fetch, model_file, require
-from room_voice.orchestrator import Orchestrator, OrchestratorError, check_address
+from room_voice.orchestrator import Orchestrator, OrchestratorError
 from room_voice.quiet import QuietHours
 from room_voice.settings import Settings, SettingsError, read_settings, settings_file, state_folder
-from room_voice.sound import BLOCK_SECONDS, SoundError, from_wav, level
+from room_voice.sound import SoundError, from_wav
 from room_voice.switch import MuteSwitch, only_one
-from room_voice.troubles import NO_SOUND, recording
-
-CHECK_SECONDS = 3.0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -75,6 +72,7 @@ def _parser() -> argparse.ArgumentParser:
         switch.set_defaults(muted=muted)
     at_login = command("login", _login, "start with the login on a Mac, or not any more")
     at_login.add_argument("wish", choices=("on", "off"))
+    command("remove", _remove, "remove the program and everything it has written")
     command("agent", _agent, "answer one request of the orchestrator from standard input")
     return parser
 
@@ -139,50 +137,8 @@ def _stop_after(scene: object, room: object) -> None:
 
 def _check(_: argparse.Namespace) -> int:
     settings = _settings()
-    good = True
-    try:
-        audio = _sound_card(settings)
-        print("Loudspeaker: you should hear one sentence now.")
-        audio.play(recording("unreachable"), threading.Event())
-        print(f"Microphone: say something, for {CHECK_SECONDS:.0f} seconds.")
-        good = _check_microphone(audio)
-    except AudioError as error:
-        good = False
-        print(f"  NOT GOOD. {error}")
-    print(f"Server: {settings.orchestrator}")
-    try:
-        Orchestrator(settings.orchestrator, settings.device, settings.device).is_well()
-        print("  good")
-    except OrchestratorError as error:
-        good = False
-        print(f"  NOT GOOD. {error}")
-    try:
-        require(model_file())
-        print("Wake word model: good")
-    except ModelError as error:
-        good = False
-        print(f"Wake word model: NOT GOOD. {error}")
-    return 0 if good else 1
-
-
-def _check_microphone(audio: Audio) -> bool:
-    microphone = audio.open_microphone()
-    try:
-        levels = [
-            level(samples)
-            for _ in range(int(CHECK_SECONDS / BLOCK_SECONDS))
-            if (samples := microphone.read(1.0)) is not None
-        ]
-    finally:
-        microphone.close()
-    loudest = max(levels, default=-96.0)
-    if loudest <= -95:
-        print(f"  NOT GOOD. {NO_SOUND}")
-        return False
-    print(
-        f"  {'good' if loudest > -45 else 'very quiet: come closer or speak up'} (loudest {loudest:.0f} dB)"
-    )
-    return True
+    orchestrator = Orchestrator(settings.orchestrator, settings.device, settings.device)
+    return 0 if upkeep.check(lambda: _sound_card(settings), orchestrator, model_file(), print) else 1
 
 
 def _fetch(_: argparse.Namespace) -> int:
@@ -193,19 +149,23 @@ def _fetch(_: argparse.Namespace) -> int:
 
 
 def _setup(arguments: argparse.Namespace) -> int:
-    address = check_address(
-        arguments.address if "://" in arguments.address else f"https://{arguments.address}"
-    )
-    file = settings_file()
-    lines = file.read_text(encoding="utf-8").splitlines() if file.exists() else []
-    kept = [line for line in lines if not line.replace(" ", "").startswith("orchestrator=")]
-    content = "\n".join([f'orchestrator = "{address}"', *kept]) + "\n"
-    read_settings(content)
-    file.parent.mkdir(parents=True, exist_ok=True)
-    part = file.with_suffix(".part")
-    part.write_text(content, encoding="utf-8")
-    part.replace(file)
-    print(f"Written to {file}")
+    upkeep.write_address(settings_file(), arguments.address)
+    print(f"Written to {settings_file()}")
+    return 0
+
+
+def _remove(_: argparse.Namespace) -> int:
+    login.switch_off(Path.home(), os.getuid(), _run_quietly)
+    state = state_folder()
+    upkeep.remove((settings_file(), state / "muted", state / "running", model_file()))
+    print("The login item, the settings and the wake word model are gone.")
+    tool = shutil.which("uv") or str(Path.home() / ".local/bin/uv")
+    if _run_quietly([tool, "tool", "uninstall", "room-voice"]) != 0:
+        print(
+            "The program itself is still there. Remove it with: uv tool uninstall room-voice", file=sys.stderr
+        )
+        return 1
+    print("The program is gone too. Close its window if it is still open.")
     return 0
 
 
@@ -215,20 +175,24 @@ def _mute(arguments: argparse.Namespace) -> int:
     return 0
 
 
+def _run_quietly(command: Sequence[str]) -> int:
+    try:
+        return subprocess.run(command, capture_output=True, check=False).returncode
+    except FileNotFoundError:
+        return 127
+
+
 def _login(arguments: argparse.Namespace) -> int:
     if platform.system() != "Darwin":
         print("This is for a Mac. On Linux, see docs/room-voice.service.", file=sys.stderr)
         return 1
 
-    def run(command: Sequence[str]) -> int:
-        return subprocess.run(command, capture_output=True, check=False).returncode
-
     if arguments.wish == "off":
-        login.switch_off(Path.home(), os.getuid(), run)
+        login.switch_off(Path.home(), os.getuid(), _run_quietly)
         print("It does not start at login any more. Close its window to end it now.")
         return 0
     program = shutil.which("room-voice") or sys.argv[0]
-    if not login.switch_on(Path.home(), str(Path(program).absolute()), os.getuid(), run):
+    if not login.switch_on(Path.home(), str(Path(program).absolute()), os.getuid(), _run_quietly):
         print("macOS did not accept the login item.", file=sys.stderr)
         return 1
     print("It starts at every login, in a window of its own. The first one opens now.")

@@ -11,6 +11,7 @@ SENTENCES = {
     "unreachable": "I cannot reach the server at the moment.",
     "later": "I cannot reach the server. I will send it as soon as I can.",
     "unsure": "The connection broke. I am not sure whether that arrived.",
+    "check": "Hello. This is how I will sound in this room.",
     "problem": "Something is wrong. The details are on the screen.",
 }
 """What the recordings say. They are made with evaluation/make_sounds.sh."""

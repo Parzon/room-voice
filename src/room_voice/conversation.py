@@ -45,7 +45,6 @@ class Manner:
     interrupt_by_voice: bool = False
     quiet_hours: QuietHours | None = None
     news_after_silence_seconds: float = 20.0
-    kept_before_wake_seconds: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -111,7 +110,6 @@ class Conversation:
         self._ears = ears
         self._manner = manner
         self._own_name = own_name
-        self._before: deque[bytes] = deque(maxlen=round(manner.kept_before_wake_seconds / BLOCK_SECONDS))
         self._levels: deque[float] = deque(maxlen=round(WAKE_WORD_SECONDS / BLOCK_SECONDS))
         self._utterance = Utterance(manner.rules)
         self._owner_level: float | None = None
@@ -220,7 +218,6 @@ class Conversation:
         self._levels.append(level(samples))
         if self._ears.wakes(samples):
             return self._called(max(self._levels))
-        self._before.append(samples)
         quiet_hours = self._manner.quiet_hours
         is_quiet = quiet_hours is not None and quiet_hours.include(clock)
         if self.state != "asleep" or not self.news_waiting or is_quiet:
@@ -236,11 +233,8 @@ class Conversation:
         orders: list[Order] = [StopTalking()] if self.state in ("answering", "news") else []
         self._called_afresh()
         self._owner_level = owner_level
-        kept = list(self._before)
         self._start_afresh()
         self._listen(self._manner.rules.wait_seconds)
-        for samples in kept:
-            self._utterance.hear(samples, 0.0, level(samples))
         return [*orders, Tone("listening")]
 
     def _called_afresh(self) -> None:
@@ -281,6 +275,5 @@ class Conversation:
 
     def _start_afresh(self) -> None:
         self._ears.forget()
-        self._before.clear()
         self._levels.clear()
         self._still_blocks = 0

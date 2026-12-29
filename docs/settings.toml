@@ -1,0 +1,34 @@
+# All settings, with the values that are used when a line is missing.
+# The file is ~/.config/room-voice/settings.toml. Start the program again after a change.
+
+# Where the orchestrator is. Without https only this computer and the tailnet are accepted.
+orchestrator = "http://127.0.0.1:9960"
+
+# The name of this room for the orchestrator: letters, digits, - and _. Each room needs its own.
+device = "room"
+
+# A part of the name of the microphone and of the loudspeaker, as `room-voice check` shows it.
+# Empty: what the system uses. With the reSpeaker, "reSpeaker" in both lines.
+microphone = ""
+speaker = ""
+volume = 1.0
+
+# How sure the wake word must be, 0.1 to 1.0. Higher: fewer false alarms, more calls that are missed.
+wake_threshold = 0.5
+
+# How long a silence ends what you say. After four seconds of speech it takes 0.6 s more.
+silence_seconds = 1.0
+
+# How long it listens after an answer, without the wake word. 0: not at all.
+follow_up_seconds = 6.0
+
+# Let the wake word interrupt an answer. Only for a microphone that removes the echo of the loudspeaker by itself.
+# With any other one, press the space bar.
+interrupt_by_voice = false
+
+# Speak the results of slow work, when nobody has spoken for a while and it is not between quiet_from and quiet_to.
+# The same time twice means that there are no quiet hours. The time is that of this computer.
+news = true
+news_after_silence_seconds = 20.0
+quiet_from = "22:00"
+quiet_to = "08:00"

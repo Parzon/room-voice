@@ -11,16 +11,20 @@ import time as clock
 from datetime import time
 
 import pytest
+from pretend import Pretend
 
 from room_voice import login, models
 from room_voice.__main__ import main
 from room_voice.agent import NOT_HERE, serve
+from room_voice.orchestrator import Orchestrator
 from room_voice.quiet import QuietHours
 from room_voice.screen import Screen
 from room_voice.settings import Settings, SettingsError, read_settings
 from room_voice.sound import RATE, Sound, SoundError, at_volume, from_wav, level, to_wav, tones
 from room_voice.switch import MuteSwitch, only_one
 from room_voice.troubles import SENTENCES, recording
+from room_voice.upkeep import check, remove
+from room_voice.wavroom import WavRoom
 
 
 def test_settings_have_defaults_and_can_be_changed():
@@ -228,3 +232,31 @@ def test_an_interruption_is_noticed_at_once_and_only_once():
     late.set()
     late.when_set(lambda: calls.append("late"))
     assert calls == ["early", "late"]
+
+
+def test_removing_leaves_nothing_of_ours_and_everything_else(tmp_path):
+    ours, theirs = tmp_path / "a" / "ours", tmp_path / "b" / "theirs"
+    for file in (ours, theirs, theirs.with_name("ours")):
+        file.parent.mkdir(exist_ok=True)
+        file.touch()
+    for _ in range(2):
+        remove([ours, theirs.with_name("ours"), tmp_path / "never" / "there"])
+    assert not ours.parent.exists()
+    assert theirs.exists()
+
+
+def check_lines(tmp_path, scene):
+    lines = []
+    with Pretend() as pretend:
+        orchestrator = Orchestrator(pretend.address, "room", "room")
+        good = check(lambda: WavRoom(scene, speed=20), orchestrator, tmp_path / "missing", lines.append)
+    assert not good  # the model is missing in every case
+    return " ".join(lines)
+
+
+def test_the_check_names_what_is_wrong(tmp_path):
+    loud = Sound(RATE, tones([(440, 20)]).samples)
+    assert "Server: good" in check_lines(tmp_path, loud)
+    assert "Privacy & Security" not in check_lines(tmp_path, loud)
+    assert "Privacy & Security" in check_lines(tmp_path, Sound(RATE, bytes(RATE * 2 * 20)))
+    assert "room-voice fetch" in check_lines(tmp_path, loud)
