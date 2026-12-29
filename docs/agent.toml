@@ -1,0 +1,21 @@
+# Suggested entry for the orchestrator's agents.toml. It only works when the room microphone is attached to the server
+# itself, because the agent reads the files of the running program. For a room that is somewhere else, leave it off.
+[[agent]]
+id = "room"
+name = "Room microphone"
+command = ["room-voice", "agent"]
+good_for = "the microphone in this room: whether it listens, switching it off (it can only be switched on by hand), and its quiet hours. Not for lights, music or other devices"
+examples = [
+  "Is the room microphone on?",
+  "Mute the room microphone",
+  "Stop listening in this room",
+  "Switch the room microphone off",
+  "Are you listening to this room all the time?",
+  "When are the quiet hours?",
+  "When do you read news aloud?",
+  "Is anything sent before I say Hey Jarvis?",
+]
+phrases = ["mute (the room|the microphone|yourself)", "stop listening [here|in this room]"]
+slow = false
+repeatable = true
+enabled = false
