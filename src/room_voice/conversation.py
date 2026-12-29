@@ -19,6 +19,8 @@ OWN_ECHO_SECONDS = 0.25
 MOST_QUESTIONS = 2
 """After so many questions of the agent in a row, it waits for the wake word again."""
 MOST_UNCLEAR = 2
+LONGEST_WAIT_SECONDS = 30.0
+"""An agent that asked something, like the Tutor, gives time to think; the microphone stays open no longer than this."""
 WAKE_WORD_SECONDS = 0.8
 
 
@@ -55,12 +57,14 @@ class Outcome:
     confirms     it waits for a yes or no
     unclear      nothing that was said could be understood
     silent       nothing was spoken, or the owner stopped it
+    expects_seconds   an agent waits so long for the owner's next words
     """
 
     asked: bool = False
     confirms: bool = False
     unclear: bool = False
     silent: bool = False
+    expects_seconds: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -170,19 +174,21 @@ class Conversation:
         self._start_afresh()
         self._unclear = self._unclear + 1 if outcome.unclear else 0
         self._was_asked = outcome.asked or outcome.confirms
-        self._questions = self._questions + 1 if outcome.asked and not outcome.confirms else 0
+        is_awaited = outcome.confirms or outcome.expects_seconds > 0
+        self._questions = self._questions + 1 if outcome.asked and not is_awaited else 0
         may_go_on = (
             not self.muted
             and not outcome.silent
             and self._manner.follow_up_seconds > 0
             and self._unclear < MOST_UNCLEAR
             and self._questions < MOST_QUESTIONS
-            and self._follow_ups < self._manner.most_follow_ups
+            and (is_awaited or self._follow_ups < self._manner.most_follow_ups)
         )
         if not may_go_on:
             return []
         self._follow_ups += 1
-        self._listen(self._manner.follow_up_seconds)
+        longest = min(outcome.expects_seconds, LONGEST_WAIT_SECONDS)
+        self._listen(max(self._manner.follow_up_seconds, longest))
         return [Tone("again")]
 
     def failed(self) -> list[Order]:

@@ -1,4 +1,7 @@
-"""Make sound small for a slow link: Opus, a tenth of the size of a WAV file. The recogniser hears the same words."""
+"""Make sound small for a slow link: Ogg Vorbis, a fifth of the size of a WAV file.
+
+Opus is half that size again, but costs twelve times the work: most of a second for each request on a Raspberry Pi.
+"""
 
 import io
 
@@ -8,13 +11,13 @@ KIND = "audio/ogg"
 
 
 def pack(sound: Sound) -> tuple[bytes, str]:
-    """The sound as Ogg Opus, and its content type."""
+    """The sound as Ogg Vorbis, and its content type."""
     import numpy
     import soundfile
 
     file = io.BytesIO()
     samples = numpy.frombuffer(sound.samples, "<i2")
-    soundfile.write(file, samples, sound.rate, format="OGG", subtype="OPUS")
+    soundfile.write(file, samples, sound.rate, format="OGG", subtype="VORBIS")
     return file.getvalue(), KIND
 
 
