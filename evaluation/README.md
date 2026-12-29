@@ -7,6 +7,7 @@ None of this is needed to use the program. The results are in [docs/wake-word.md
 | `false_alarms.py` | How often does an engine wake up during hours of speech without the wake word? |
 | `missed.py` | How many calls does it miss, near, far, and with noise? Which similar words wake it? |
 | `listening.py` | Is the whole sentence recorded, how soon does it stop, and does somebody else get in? |
+| `own_voice.py` | The same for recordings of one real person: [how to make them](../docs/own-wake-word.md) |
 | `slow_link.py` | How long until the first sound over a slow link? |
 | `make_sounds.sh` | Not a measurement: records the sentences that the program says by itself |
 
