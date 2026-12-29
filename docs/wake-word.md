@@ -4,7 +4,11 @@
 
 ## Which engine
 
-@@ENGINES@@
+| Engine | Licence of code / model | Load, per second of sound | Threshold used here |
+|---|---|---|---|
+| microWakeWord v2, through pymicro-wakeword 2.5.0 | Apache 2.0 / Apache 2.0 | 1.5 ms | 0.97, its own default |
+| LiveKit WakeWord 2.2.0, standard model | Apache 2.0 / Apache 2.0 | 21 ms | 0.8 |
+| openWakeWord 0.6 | Apache 2.0 / **CC BY-NC-SA 4.0**: not for commercial use | 43 ms | 0.5, its own default |
 
 Not in the table: Picovoice Porcupine (its free tier ended in June 2026), nanowakeword (no ready "Hey Jarvis"), LiveKit's small model (made for microcontrollers).
 
@@ -18,7 +22,22 @@ Not in the table: Picovoice Porcupine (its free tier ended in June 2026), nanowa
 
 "Hey Jarvis" from 38 computer voices (28 American and British, 4 Hindi, 6 others speaking English), alone at three speeds, as a question, with an exclamation mark, and with a request right behind it: 304 calls for each line. "Far" adds an invented room echo as strong as the voice itself.
 
-@@MISSED@@
+| Scene | **Both together (used)** | microWakeWord | LiveKit | openWakeWord |
+|---|---|---|---|---|
+| Near, quiet | **4 %** | 14 % | 6 % | 2 % |
+| Far, quiet | **5 %** | 15 % | 12 % | 4 % |
+| Living room noise, 10 dB below the voice | **5 %** | 14 % | 17 % | 3 % |
+| Living room noise, 5 dB below the voice | **6 %** | 17 % | 23 % | 5 % |
+| Living room noise, as loud as the voice | **9 %** | 26 % | 29 % | 8 % |
+| Kitchen noise, 10 dB below the voice | **8 %** | 22 % | 15 % | 4 % |
+| Kitchen noise, 5 dB below the voice | **8 %** | 25 % | 24 % | 5 % |
+| Kitchen noise, as loud as the voice | **12 %** | 31 % | 28 % | 6 % |
+| People talking, 10 dB below the voice | **5 %** | 18 % | 24 % | 6 % |
+| People talking, 5 dB below the voice | **11 %** | 32 % | 40 % | not run |
+| People talking, as loud as the voice | **25 %** | 50 % | 60 % | not run |
+| Film, 10 dB below the voice | **8 %** | 24 % | 47 % | 23 % |
+| Film, 5 dB below the voice | **23 %** | 46 % | 67 % | 48 % |
+| Film, as loud as the voice | **51 %** | 75 % | 84 % | 70 % |
 
 A faint microphone does not matter: the same 38 calls woke it 36 times at -10, -26, -40 and -50 dB, and 35 times at -60 dB.
 

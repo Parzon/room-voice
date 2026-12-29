@@ -321,23 +321,23 @@ class Room:
 
     def _show_state(self) -> None:
         state = self._conversation.state
-        news = " News is waiting." if self._conversation.news_waiting else ""
-        kept = f" {len(self._kept)} recordings wait to be sent." if self._kept else ""
+        news = "News waits. " if self._conversation.news_waiting else ""
+        kept = f"{len(self._kept)} waiting to be sent. " if self._kept else ""
         if self._conversation.muted:
             self._screen.state("MUTED: the microphone is off. Press m to switch it on.", RED)
         elif self._trouble:
             self._screen.state("I hear nothing. See above.", RED)
         elif state == "listening":
-            self._screen.state("LISTENING. Space: that was all. m: mute", GREEN)
+            self._screen.state("LISTENING. Space: that was all, m: mute", GREEN)
         elif self._on_air is not None:
-            self._screen.state("Speaking. Space: interrupt. m: mute", YELLOW)
+            self._screen.state("Speaking. Space: interrupt, m: mute", YELLOW)
         elif state in ("answering", "news"):
             self._screen.state("Thinking. m: mute", YELLOW)
         elif self._server_trouble:
-            self._screen.state(f"{self._server_trouble} I keep trying.{kept}", RED)
+            self._screen.state(f"{kept}{self._server_trouble} I keep trying.", RED)
         else:
             self._screen.state(
-                f'Waiting for "Hey Jarvis". Nothing leaves this room.{news} Space: talk. m: mute. q: quit',
+                f'{news}Waiting for "Hey Jarvis". Nothing is sent. Space: talk, m: mute, q: quit',
                 GREY,
             )
 

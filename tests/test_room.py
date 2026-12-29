@@ -159,7 +159,7 @@ def test_what_was_said_while_the_link_was_down_is_sent_later_and_once(tmp_path):
         with Running(house.room):
             house.ask()
             wait_for(lambda: house.voice() == [("later", True)])
-            house.wait_for_line("recordings wait")
+            house.wait_for_line("waiting to be sent")
             link.come_back()
             house.wait_for_line("Noted.")
             house.wait_until("asleep")
@@ -174,7 +174,7 @@ def test_muting_throws_away_what_waits_to_be_sent(tmp_path):
         link.go_down()
         with Running(house.room) as room:
             house.ask()
-            house.wait_for_line("recordings wait")
+            house.wait_for_line("waiting to be sent")
             room.press("mute")
             house.wait_for_line("MUTED")
             room.press("mute")

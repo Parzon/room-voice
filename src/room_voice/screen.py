@@ -1,6 +1,8 @@
 """What the owner sees and presses: one line that always says whether the room listens, and three keys."""
 
+import os
 import select
+import shutil
 import sys
 import termios
 import threading
@@ -25,7 +27,8 @@ class Screen:
 
     def state(self, text: str, colour: str = PLAIN) -> None:
         """Show the state."""
-        shown = f"{colour} {text} {PLAIN}" if self._lively else f"[{text}]"
+        room = shutil.get_terminal_size().columns - 3  # a line that wraps cannot be replaced
+        shown = f"{colour} {text[:room]} {PLAIN}" if self._lively else f"[{text}]"
         with self._lock:
             if shown == self._state:
                 return
@@ -60,7 +63,8 @@ class Keys:
         if sys.stdin.isatty():
             self._before = termios.tcgetattr(sys.stdin)
             tty.setcbreak(sys.stdin)
-            threading.Thread(target=self._read, name="keys", daemon=True).start()
+            self._thread = threading.Thread(target=self._read, name="keys", daemon=True)
+            self._thread.start()
         return self
 
     def __exit__(
@@ -68,13 +72,15 @@ class Keys:
     ) -> None:
         self._over.set()
         if self._before is not None:
+            self._thread.join(1)
             termios.tcsetattr(sys.stdin, termios.TCSADRAIN, self._before)
 
     def _read(self) -> None:
         while not self._over.is_set():
             if select.select([sys.stdin], [], [], 0.2)[0]:
-                key = sys.stdin.read(1)
-                if not key:
+                keys = os.read(sys.stdin.fileno(), 64)
+                if not keys:
                     return
-                if key in KEYS:
-                    self._pressed(KEYS[key])
+                for key in keys.decode("ascii", "ignore"):
+                    if key in KEYS:
+                        self._pressed(KEYS[key])

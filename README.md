@@ -7,12 +7,12 @@ The ear and the mouth of a room for an assistant that runs on your own server: i
 ## What it does
 
 ```
-11:58:20 [Waiting for "Hey Jarvis". Nothing leaves this room. Space: talk. m: mute. q: quit]
-11:58:24 [LISTENING. Space: that was all. m: mute]
+11:58:20 [Waiting for "Hey Jarvis". Nothing is sent. Space: talk, m: mute, q: quit]
+11:58:24 [LISTENING. Space: that was all, m: mute]
 11:58:26 [Thinking. m: mute]
 11:58:27 You:   What time is it?
 11:58:29 Voice: It is 11:58 in the morning.
-11:58:31 [LISTENING. Space: that was all. m: mute]
+11:58:31 [LISTENING. Space: that was all, m: mute]
 11:58:37 You:   Is the server okay?
 11:58:39 Voice: Everything runs, but look at this:
 ```
@@ -52,7 +52,16 @@ The server must accept the name in the address: `extra_hosts` in the orchestrato
 
 Measured with computer voices and free recordings, not yet with people. Details and what this cannot prove: [docs/wake-word.md](docs/wake-word.md).
 
-@@NUMBERS@@
+| | |
+|---|---|
+| "Hey Jarvis" missed, quiet room, near and far | 4 % and 5 % of 304 calls |
+| missed beside a television 10 dB below the voice, or as loud as it | 8 %, 51 % |
+| False alarms | @@FALSE@@ |
+| Whole request recorded, in quiet and with kitchen noise | 144 of 144 |
+| Request with a pause of 0.5 s, 0.8 s, 1.2 s in the middle | whole in 48, 36, 0 of 48 |
+| It stops listening after | 0.9 s |
+| From there to the first sound of the answer, 150 ms away from an overloaded server | 1.1 s |
+| Waiting | 3 % of a processor core, 105 MB |
 
 ## How it is built
 

@@ -3,9 +3,11 @@
 import hashlib
 import io
 import json
+import os
 import plistlib
 import subprocess
 import sys
+import termios
 import threading
 import time as clock
 from datetime import time
@@ -13,13 +15,14 @@ from pathlib import Path
 
 import pytest
 from pretend import Pretend
+from stage import wait_for
 
 from room_voice import login, models
 from room_voice.__main__ import main
 from room_voice.agent import NOT_HERE, serve
 from room_voice.orchestrator import Orchestrator
 from room_voice.quiet import QuietHours
-from room_voice.screen import Screen
+from room_voice.screen import Keys, Screen
 from room_voice.settings import Settings, SettingsError, read_settings
 from room_voice.sound import RATE, Sound, SoundError, at_volume, from_wav, level, to_wav, tones
 from room_voice.switch import MuteSwitch, only_one
@@ -268,3 +271,24 @@ def test_the_page_about_settings_shows_the_real_defaults():
     page = (Path(__file__).parent.parent / "docs" / "settings.toml").read_text()
     assert read_settings(page) == Settings()
     assert all(f"\n{name} = " in page for name in Settings.__dataclass_fields__)
+
+
+def test_keys_work_at_once_and_the_terminal_is_left_as_it_was(monkeypatch):
+    ours, theirs = os.openpty()
+    pressed = []
+    with os.fdopen(theirs, "r") as terminal:
+        monkeypatch.setattr("sys.stdin", terminal)
+        before = termios.tcgetattr(terminal)
+        with Keys(pressed.append):
+            os.write(ours, b"m x\xff")
+            os.write(ours, b"q")
+            wait_for(lambda: len(pressed) == 3)
+        assert pressed == ["mute", "talk", "quit"]
+        assert termios.tcgetattr(terminal) == before
+    os.close(ours)
+
+
+def test_without_a_terminal_there_are_no_keys(monkeypatch):
+    monkeypatch.setattr("sys.stdin", io.StringIO("m"))
+    with Keys(lambda _: pytest.fail("a key without a terminal")):
+        clock.sleep(0.05)
