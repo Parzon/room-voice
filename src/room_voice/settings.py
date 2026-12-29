@@ -18,6 +18,7 @@ LIMITS = {
     "volume": (0.0, 1.0),
     "news_after_silence_seconds": (0.0, 3600.0),
 }
+WHOLE_LIMITS = {"most_follow_ups": (0, 50), "microphone_channel": (1, 8)}
 
 
 class SettingsError(ValueError):
@@ -31,6 +32,7 @@ class Settings:
     orchestrator: str = "http://127.0.0.1:9960"
     device: str = "room"
     microphone: str = ""
+    microphone_channel: int = 1
     speaker: str = ""
     volume: float = 1.0
     wake_threshold: float = 0.5
@@ -77,8 +79,11 @@ def _checked(name: str, value: Any, default: Any) -> Any:
         if isinstance(value, bool) or not isinstance(value, int | float) or not least <= value <= most:
             raise SettingsError(f"{name} must be a number from {least:g} to {most:g}")
         return float(value)
-    if name == "most_follow_ups" and (type(value) is not int or not 0 <= value <= 50):
-        raise SettingsError("most_follow_ups must be a whole number from 0 to 50")
+    if name in WHOLE_LIMITS:
+        least_whole, most_whole = WHOLE_LIMITS[name]
+        if type(value) is not int or not least_whole <= value <= most_whole:
+            raise SettingsError(f"{name} must be a whole number from {least_whole} to {most_whole}")
+        return value
     if type(value) is not type(default):
         raise SettingsError(f"{name} must be {'true or false' if isinstance(default, bool) else 'a text'}")
     if name == "device" and not NAME.fullmatch(value):

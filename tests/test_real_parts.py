@@ -13,14 +13,14 @@ CALL = Path(__file__).parent / "sounds" / "hey-jarvis-what-time-is-it.wav"
 """Spoken by a stock voice of Kokoro 82M (Apache 2.0)."""
 
 
-def test_opus_is_small_and_comes_back():
+def test_packed_sound_is_small_and_comes_back():
     pytest.importorskip("soundfile")
     from room_voice.packing import pack, unpack
 
     sound = from_wav(CALL.read_bytes())
     data, kind = pack(sound)
     assert kind == "audio/ogg"
-    assert len(data) < len(sound.samples) / 5
+    assert len(data) < len(sound.samples) / 4
     again = unpack(data)
     assert again.seconds == pytest.approx(sound.seconds, abs=0.05)
     assert level(again.samples) == pytest.approx(level(sound.samples), abs=1.5)

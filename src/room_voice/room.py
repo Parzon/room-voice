@@ -25,30 +25,28 @@ from room_voice.orchestrator import (
 )
 from room_voice.packing import pack
 from room_voice.screen import GREEN, GREY, RED, YELLOW, Screen
-from room_voice.sound import BLOCK_SECONDS, SILENCE_LEVEL, Sound, at_volume, level, tones
+from room_voice.sound import BLOCK_SECONDS, SILENCE_LEVEL, Sound, at_volume, level
 from room_voice.switch import MuteSwitch
-from room_voice.troubles import MICROPHONE_GONE, NO_SOUND, recorded, recording
+from room_voice.troubles import MICROPHONE_GONE, NO_SOUND, TONES, recorded, recording, tone
 
-TONES = {
-    "listening": tones([(660, 0.07), (880, 0.09)]),
-    "again": tones([(880, 0.06)], 0.12),
-    "sent": tones([(660, 0.05)], 0.12),
-    "closed": tones([(440, 0.08)], 0.12),
-    "news": tones([(880, 0.09), (660, 0.09), (880, 0.12)]),
-}
 READ_SECONDS = 0.25
 GONE_SECONDS = 2.0
 ZEROS_SECONDS = 3.0
 LOOK_AGAIN_SECONDS = 2.0
 REOPEN_SECONDS = 15.0
 """How often a microphone that only gives zeros is opened anew: the permission may have come."""
+THINKING_FROM_SECONDS = 1.2
+"""When the soft sound begins that says "I am still at it"."""
+ALIVE_EVERY_SECONDS = 5.0
 NEWS_AGAIN_SECONDS = 60.0
 SERVER_AGAIN_SECONDS = 5.0
 REPORT_AGAIN_SECONDS = (0.5, 2.0, 5.0)
 
 
 class Room:
-    """One room. `clock` gives the time on the wall, for the quiet hours; `packed` makes a sound file to be sent."""
+    """One room. `clock` gives the time on the wall, for the quiet hours; `packed` makes a sound file to be sent.
+    `lights` is told how the room stands: a word that `Board.show` understands. `alive` is called every few seconds as
+    long as the ears work."""
 
     def __init__(
         self,
@@ -61,6 +59,8 @@ class Room:
         wants_news: bool = True,
         clock: Callable[[], datetime] = lambda: datetime.now().astimezone(),
         packed: Callable[[Sound], tuple[bytes, str]] = pack,
+        lights: Callable[[str], None] = lambda _: None,
+        alive: Callable[[], None] = lambda: None,
     ) -> None:
         self._audio = audio
         self._conversation = conversation
@@ -70,6 +70,14 @@ class Room:
         self._volume = volume
         self._wants_news = wants_news
         self._clock = clock
+        self._lights = lights
+        self._alive = alive
+        self._alive_at = 0.0
+        self._waits_since = 0.0
+        self._thinking = threading.Event()
+        self._thinking.set()
+        self._tone_sounds = False
+        self._sounds = {name: at_volume(tone(name), volume) for name in TONES}
         self._over = threading.Event()
         self._events: queue.Queue[Callable[[], None]] = queue.Queue()
         self._on_air: str | None = None
@@ -107,6 +115,7 @@ class Room:
                 self._step()
         finally:
             self._stop_talking.set()
+            self._thinking.set()
             self._close_microphone()
             self._tones.shutdown(wait=False, cancel_futures=True)
             self._reports.shutdown(wait=False, cancel_futures=True)
@@ -117,6 +126,7 @@ class Room:
             self._events.get()()
         self._obey_switch()
         self._show_state()
+        self._pass_the_time()
         if self._conversation.muted:
             self._over.wait(0.1)
             return
@@ -132,7 +142,30 @@ class Room:
             return
         self._last_block_at = now
         self._notice_zeros(samples)
-        self._carry_out(self._conversation.hear(samples, self._clock().time(), self._on_air))
+        self._carry_out(
+            self._conversation.hear(samples, self._clock().time(), self._on_air, self._tone_sounds)
+        )
+
+    def _pass_the_time(self) -> None:
+        """A soft sound while the owner waits for an answer, and a sign of life for whoever watches the program."""
+        now = time.monotonic()
+        if now - self._alive_at > ALIVE_EVERY_SECONDS:
+            self._alive_at = now
+            self._alive()
+        if self._conversation.state != "answering" or self._on_air is not None:
+            self._waits_since = now
+            self._thinking.set()
+        elif self._thinking.is_set() and now - self._waits_since > THINKING_FROM_SECONDS:
+            self._thinking = threading.Event()
+            threading.Thread(target=self._think, args=(self._thinking,), name="thinking", daemon=True).start()
+
+    def _think(self, stop: threading.Event) -> None:
+        """The soft sound, round and round, until something else is to be heard."""
+        try:
+            while self._audio.play(self._sounds["thinking"], stop):
+                pass
+        except AudioError as error:
+            self._screen.line(str(error))
 
     # The microphone
 
@@ -145,6 +178,7 @@ class Room:
             self._close_microphone()
             self._kept.clear()
             self._trouble = ""
+        self._tones.submit(self._play_tone, "muted" if muted else "unmuted")
         self._screen.line("The microphone is off." if muted else "The microphone is on again.")
 
     def _open_microphone(self) -> bool:
@@ -278,20 +312,26 @@ class Room:
 
     def _speak(self, sound: Sound, text: str, stop: threading.Event) -> bool:
         self._on_air = text
+        self._thinking.set()
         try:
             return self._audio.play(at_volume(sound, self._volume), stop)
         finally:
             self._on_air = None
 
     def _play_tone(self, name: str) -> None:
+        self._thinking.set()
+        self._tone_sounds = True
         try:
-            self._audio.play(at_volume(TONES[name], self._volume), threading.Event())
+            self._audio.play(self._sounds[name], threading.Event())
         except AudioError as error:
             self._screen.line(str(error))
+        finally:
+            self._tone_sounds = False
 
     def _say_recorded(self, name: str, stop: threading.Event) -> None:
         if stop.is_set():
             return
+        self._play_tone("trouble")
         try:
             self._speak(recording(name), "", stop)
         except AudioError as problem:
@@ -317,29 +357,41 @@ class Room:
 
     def _show(self, who: str, text: str) -> None:
         names = {"you": "You:   ", "answer": "Voice: ", "note": "       "}
-        self._screen.line(f"{names[who]}{text}")
+        self._screen.words(f"{names[who]}{text}")
 
     def _show_state(self) -> None:
-        state = self._conversation.state
+        look = self._look()
         news = "News waits. " if self._conversation.news_waiting else ""
         kept = f"{len(self._kept)} waiting to be sent. " if self._kept else ""
-        if self._conversation.muted:
-            self._screen.state("MUTED: the microphone is off. Press m to switch it on.", RED)
-        elif self._trouble:
-            self._screen.state("I hear nothing. See above.", RED)
-        elif state == "listening":
-            self._screen.state("LISTENING. Space: that was all, m: mute", GREEN)
-        elif self._on_air is not None:
-            self._screen.state("Speaking. Space: interrupt, m: mute", YELLOW)
-        elif state in ("answering", "news"):
-            self._screen.state("Thinking. m: mute", YELLOW)
-        elif self._server_trouble:
-            self._screen.state(f"{kept}{self._server_trouble} I keep trying.", RED)
-        else:
-            self._screen.state(
-                f'{news}Waiting for "Hey Jarvis". Nothing is sent. Space: talk, m: mute, q: quit',
-                GREY,
-            )
+        trouble = (
+            "I hear nothing. See above." if self._trouble else f"{kept}{self._server_trouble} I keep trying."
+        )
+        idle = f'{news}Waiting for "Hey Jarvis". Nothing is sent. Space: talk, m: mute, q: quit'
+        lines = {
+            "muted": ("MUTED: the microphone is off. Press m to switch it on.", RED),
+            "error": (trouble, RED),
+            "trouble": (trouble, RED),
+            "listening": ("LISTENING. Space: that was all, m: mute", GREEN),
+            "speaking": ("Speaking. Space: interrupt, m: mute", YELLOW),
+            "thinking": ("Thinking. m: mute", YELLOW),
+        }
+        self._screen.state(*lines.get(look, (idle, GREY)))
+        at_rest = look in ("trouble", "news")
+        self._lights("off" if at_rest and self._conversation.is_night(self._clock().time()) else look)
+
+    def _look(self) -> str:
+        """One word for how the room stands. The first that is true counts."""
+        state = self._conversation.state
+        if self._conversation.muted or self._trouble:
+            return "muted" if self._conversation.muted else "error"
+        if state == "listening":
+            return "listening"
+        if self._on_air is not None:
+            return "speaking"
+        if state in ("answering", "news"):
+            return "thinking"
+        waiting = "news" if self._conversation.news_waiting else "off"
+        return "trouble" if self._server_trouble else waiting
 
     # The server
 

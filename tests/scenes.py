@@ -46,12 +46,17 @@ class Scene:
         return self.conversation.state
 
     def hear(
-        self, kind: str, seconds: float = BLOCK_SECONDS, loudness: int = 3000, on_air: str | None = None
+        self,
+        kind: str,
+        seconds: float = BLOCK_SECONDS,
+        loudness: int = 3000,
+        on_air: str | None = None,
+        tone: bool = False,
     ) -> list[Order]:
         """Let the room hear something, and collect the orders."""
         orders: list[Order] = []
         for _ in range(max(1, round(seconds / BLOCK_SECONDS))):
-            orders += self.conversation.hear(block(kind, loudness), self.clock, on_air)
+            orders += self.conversation.hear(block(kind, loudness), self.clock, on_air, tone)
         return orders
 
     def ask_something(self) -> list[Order]:

@@ -12,11 +12,11 @@ from stage import Running, Stage, wait_for
 
 from room_voice.conversation import Conversation, Manner
 from room_voice.orchestrator import Orchestrator
-from room_voice.room import TONES, Room
+from room_voice.room import Room
 from room_voice.screen import Screen
 from room_voice.sound import BLOCK_BYTES, BLOCK_SECONDS, RATE, Sound, to_wav
 from room_voice.switch import MuteSwitch
-from room_voice.troubles import SENTENCES, recording
+from room_voice.troubles import SENTENCES, TONES, recording, tone
 from room_voice.wavroom import WavRoom
 
 WAKE = ("wake", BLOCK_SECONDS)
@@ -44,11 +44,22 @@ class House:
         self.stage = Stage()
         self.switch = MuteSwitch(folder)
         self.screen = io.StringIO()
+        self.looks = []
         self.conversation = Conversation(MarkedEars(), manner or Manner())
         orchestrator = Orchestrator(pretend.address, "room", "room")
         self.room = Room(
-            self.stage, self.conversation, orchestrator, Screen(self.screen), self.switch, packed=packed
+            self.stage,
+            self.conversation,
+            orchestrator,
+            Screen(self.screen, shows_words=True),
+            self.switch,
+            packed=packed,
+            lights=self.light,
         )
+
+    def light(self, look):
+        if self.looks[-1:] != [look]:
+            self.looks.append(look)
 
     def ask(self):
         self.stage.hear(*QUESTION)
@@ -61,13 +72,13 @@ class House:
         wait_for(lambda: text in self.screen.getvalue(), text)
 
     def tones(self):
-        names = {sound.samples: name for name, sound in TONES.items()}
+        names = {tone(name).samples: name for name in TONES if name != "thinking"}
         return [names[sound.samples] for sound, _ in self.stage.played if sound.samples in names]
 
     def voice(self):
         """What was said: names of recorded sentences, "answer" for all else, and whether to the end."""
         names = {recording(name).samples: name for name in SENTENCES}
-        tones = {sound.samples for sound in TONES.values()}
+        tones = {tone(name).samples for name in TONES}
         return [
             (names.get(s.samples, "answer"), whole)
             for s, whole in self.stage.played
@@ -253,6 +264,47 @@ def test_the_room_made_of_a_wav_file_hears_its_own_voice():
     assert any((4010).to_bytes(2, "little") in heard for heard in blocks[5:])
 
 
-@pytest.mark.parametrize("name", sorted(TONES))
+def test_the_lights_say_how_the_room_stands(tmp_path):
+    with Pretend([Answer(("It is ten.",))]) as pretend:
+        house = House(pretend, tmp_path, Manner(follow_up_seconds=0))
+        with Running(house.room) as room:
+            house.ask()
+            house.wait_for_line("It is ten.")
+            house.wait_until("asleep")
+            room.press("mute")
+            wait_for(lambda: house.looks[-1] == "muted")
+        looks = [look for look in house.looks if look != "speaking"]  # it may be over too soon to be seen
+        assert looks[-5:] in (
+            ["off", "listening", "thinking", "off", "muted"],
+            ["listening", "thinking", "thinking", "off", "muted"],
+        )
+
+
+def test_the_waiting_sound_stops_for_the_answer_and_fillers_are_not_spoken(tmp_path, monkeypatch):
+    monkeypatch.setattr("room_voice.room.THINKING_FROM_SECONDS", 0.05)
+    slow = Answer(("One moment.", "It is ten."), first_after=0.1, between=0.6, kinds=("progress", "answer"))
+    with Pretend([slow]) as pretend:
+        house = House(pretend, tmp_path, Manner(follow_up_seconds=0))
+        house.stage.long_sounds = True
+        with Running(house.room) as room:
+            house.ask()
+            wait_for(lambda: pretend.played == [("turn-1", 1, "started")])
+            room.press("talk")
+            wait_for(
+                lambda: (0.5, False) in [(round(s.seconds, 1), whole) for s, whole in house.stage.played]
+            )
+        assert (tone("thinking"), False) in house.stage.played
+        assert "One moment" not in house.screen.getvalue()
+
+
+def test_what_was_said_is_not_written_into_a_log():
+    log = io.StringIO()
+    screen = Screen(log)
+    screen.words("You:   my secret")
+    screen.state("Waiting")
+    assert log.getvalue() == "[Waiting]\n"
+
+
+@pytest.mark.parametrize("name", sorted(set(TONES) - {"thinking"}))
 def test_the_tones_are_short(name):
-    assert TONES[name].seconds < 0.4
+    assert tone(name).seconds < 0.4

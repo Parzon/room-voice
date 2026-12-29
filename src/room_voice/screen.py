@@ -17,11 +17,15 @@ KEYS = {" ": "talk", "\n": "talk", "\r": "talk", "m": "mute", "M": "mute", "q": 
 
 
 class Screen:
-    """Lines that stay, and below them the state, which changes in place. Without a terminal, one line per change."""
+    """Lines that stay, and below them the state, which changes in place. Without a terminal, one line per change.
 
-    def __init__(self, out: IO[str]) -> None:
+    What was said is only shown in a terminal, or with `shows_words`: a service must not write it into its log.
+    """
+
+    def __init__(self, out: IO[str], shows_words: bool = False) -> None:
         self._out = out
         self._lively = out.isatty()
+        self._shows_words = shows_words or self._lively
         self._state = ""
         self._lock = threading.Lock()
 
@@ -40,6 +44,11 @@ class Screen:
         clean = "".join(letter if letter.isprintable() else " " for letter in text)
         with self._lock:
             self._write(f"{CLEAR_LINE}{clean}\n{self._state}" if self._lively else f"{clean}\n")
+
+    def words(self, text: str) -> None:
+        """Add a line with something that was said in the room."""
+        if self._shows_words:
+            self.line(text)
 
     def end(self) -> None:
         """Leave the terminal in order."""

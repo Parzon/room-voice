@@ -166,7 +166,10 @@ def usb_path(devices: Path = DEVICES) -> Path | None:
     """The file of the board, None when it is not plugged in."""
     for folder in devices.glob("*"):
         try:
-            if [(folder / name).read_text().strip() for name in ("idVendor", "idProduct")] != [VENDOR, PRODUCT]:
+            if [(folder / name).read_text().strip() for name in ("idVendor", "idProduct")] != [
+                VENDOR,
+                PRODUCT,
+            ]:
                 continue
             bus, number = (int((folder / name).read_text()) for name in ("busnum", "devnum"))
         except (OSError, ValueError):

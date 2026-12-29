@@ -5,7 +5,6 @@ fooled by different things: together they miss half as much as either alone, wit
 """
 
 import math
-import os
 from collections import deque
 from pathlib import Path
 
@@ -28,7 +27,6 @@ class LocalEars:
 
     def __init__(self, model: Path, threshold: float) -> None:
         """`model` is the file of LiveKit's model; the others come with their packages."""
-        os.environ.setdefault("OMP_NUM_THREADS", "1")  # Silero is so small that more threads only burn power
         import numpy
         from livekit.wakeword import WakeWordModel
         from onnxruntime import SessionOptions

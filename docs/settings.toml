@@ -11,6 +11,11 @@ device = "room"
 # Empty: what the system uses. With the reSpeaker, "reSpeaker" in both lines.
 microphone = ""
 speaker = ""
+
+# Which channel of the microphone is heard. The reSpeaker XVF3800 has two: 1 is cleaned for people on the phone, 2 for
+# speech recognition. `room-voice try` compares them.
+microphone_channel = 1
+
 volume = 1.0
 
 # How sure the wake word must be, 0.1 to 1.0. Higher: fewer false alarms, more calls that are missed.

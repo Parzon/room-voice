@@ -50,15 +50,23 @@ class Utterance:
         self._reference = owner_level
         self._levels: deque[float] = deque(maxlen=SMOOTH_BLOCKS)
         self._blocks: list[bytes] = []
+        self._unjudged = 0
         self._first: int | None = None
         self._last = 0
         self._spoken = 0
 
-    def hear(self, samples: bytes, speech: float, loudness: float) -> str:
-        """Take the next block, with the probability that it is speech and its level. Returns the new state."""
+    def hear(self, samples: bytes, speech: float | None, loudness: float) -> str:
+        """Take the next block, with the probability that it is speech and its level. Returns the new state.
+
+        `speech` is None while a tone of the room sounds: the detector takes it for a voice, so the block is only
+        kept. Should the owner speak right after it, or have spoken already, it belongs to the recording.
+        """
         if self.state in ("ended", "nothing"):
             return self.state
         self._blocks.append(samples)
+        if speech is None:
+            self._unjudged = len(self._blocks)
+            return self.state
         self._levels.append(loudness)
         if speech >= SPEECH_FROM and self._is_owner(max(self._levels)):
             self._spoken += 1
@@ -81,6 +89,8 @@ class Utterance:
     def recording(self) -> bytes:
         """What was said, without the long silence before and after it."""
         first = max(0, (self._first or 0) - round(KEPT_BEFORE_SECONDS / BLOCK_SECONDS))
+        if first <= self._unjudged:
+            first = 0
         return b"".join(self._blocks[first : self._last + round(KEPT_AFTER_SECONDS / BLOCK_SECONDS)])
 
     def _is_owner(self, loudness: float) -> bool:

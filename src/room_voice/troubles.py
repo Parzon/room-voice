@@ -30,6 +30,15 @@ def recorded(error: OrchestratorError) -> str:
     return "unsure" if isinstance(error, UnsureError) else "problem"
 
 
+TONES = ("listening", "again", "sent", "thinking", "closed", "news", "trouble", "muted", "unmuted")
+"""The soft tones, the same as in the app: sounds/tones/NAME.wav."""
+
+
+def tone(name: str) -> Sound:
+    """One of TONES."""
+    return from_wav((FOLDER / "tones" / f"{name}.wav").read_bytes())
+
+
 def recording(name: str) -> Sound:
     """The recorded sentence."""
     return from_wav((FOLDER / f"{name}.wav").read_bytes())
