@@ -54,6 +54,8 @@ class Spoken:
 
     n: int
     text: str
+    is_filler: bool = False
+    """Only says that it takes a while."""
 
 
 @dataclass(frozen=True)
@@ -71,6 +73,8 @@ class Turn:
     needs_tap: bool
     in_background: bool = False
     """It goes on as work of its own; its result comes as news."""
+    expects_seconds: float = 0.0
+    """How long an agent waits for the owner's next words."""
 
     @property
     def is_over(self) -> bool:
@@ -313,11 +317,15 @@ def read_turn(data: Mapping[str, Any], id_key: str = "id") -> Turn:
             state=_text(data, "state"),
             heard=_text(data, "heard"),
             text=_text(data, "text"),
-            sounds=tuple(Spoken(_whole(sound, "n"), _text(sound, "text")) for sound in sounds),
+            sounds=tuple(
+                Spoken(_whole(sound, "n"), _text(sound, "text"), sound.get("kind") == "progress")
+                for sound in sounds
+            ),
             sounds_complete=data.get("sounds_complete") is True,
             confirm_text=_text(confirm, "text") if confirm else "",
             needs_tap=bool(confirm) and confirm.get("tap") is not False,
             in_background=data.get("kind") == "work",
+            expects_seconds=float(data.get("expects") or 0),
         )
     except (AttributeError, TypeError, ValueError) as error:
         raise OrchestratorError("The orchestrator answered something that I do not understand.") from error

@@ -1,6 +1,6 @@
 # The wake word and the end of a sentence: what was measured
 
-29 December 2026, on a busy server without a microphone. How to repeat it: [evaluation/](../evaluation/README.md).
+29 December 2026, on a busy server without a microphone. The loads in this first table were measured at noon beside much other work; the quieter figures are under "Load". How to repeat it: [evaluation/](../evaluation/README.md).
 
 ## Which engine
 
@@ -81,22 +81,31 @@ A false wake was put into 12 places of a film that went on playing, with an orch
 
 ## A slow link
 
-A request of 0.9 s ("What time is it?") to the real orchestrator through a proxy that delays; seconds from the end of the recording to the first sound, middle of 5. The processor of the server was overloaded, so only the differences count.
+A request of 0.9 s ("What time is it?") to the real orchestrator through a proxy that delays; seconds from the end of the recording to the first sound, middle of 5 (slowest). Measured in the evening with other work on the server (load 25 on 24 threads), so small differences mean nothing.
 
-| There and back | Up | WAV, new connections | WAV, open connection | Opus, open connection |
+| There and back | Up | WAV, new connections | WAV, open connection | Vorbis, open connection |
 |---|---|---|---|---|
-| 0 ms | no limit | 0.73 | 0.59 | 0.80 |
-| 50 ms | 5 Mbit/s | 0.97 | 0.93 | 0.94 |
-| 150 ms | 5 Mbit/s | 1.29 | 1.03 | 1.09 |
-| 150 ms | 1 Mbit/s | 1.57 | 1.31 | **1.07** |
+| 0 ms | no limit | 0.31 (4.3) | 0.48 (1.1) | 0.44 (0.5) |
+| 50 ms | 5 Mbit/s | 0.70 (0.7) | 0.61 (1.7) | 0.59 (0.7) |
+| 150 ms | 5 Mbit/s | 1.28 (2.2) | 1.29 (2.2) | **0.74** (1.6) |
+| 150 ms | 1 Mbit/s | 1.49 (2.2) | 1.16 (2.2) | **0.82** (1.4) |
 
-An open connection saves about a quarter of a second at 150 ms, and Opus another quarter on a narrow link; on a good one it is no gain and no loss. Opus is a seventh to a tenth of the size, and the recogniser heard the same words in all 48 sentences (three commas differed). The second of silence at the end of a sentence comes on top of all these numbers.
+**Vorbis, not Opus.** At noon the program sent Opus. For a small processor that is the wrong choice:
+
+| | Work, per second of sound | Size, per second |
+|---|---|---|
+| WAV | none | 32 kB |
+| FLAC | 0.1 ms | 21 kB |
+| **Vorbis** | **1.8 ms** | 7 kB |
+| Opus | 22 ms | 4 kB |
+
+On a Pi 4, about eleven times slower (an estimate), Opus would take 0.7 s for a request of three seconds, Vorbis 0.06 s. The recogniser heard the same words as from the WAV file in 44 of 48 sentences (Opus: 47), and with noise in 42 (Opus: 42); three of the four differences without noise are "20" for "twenty" or the other way round.
 
 With the link broken while the recording was sent, before the reply to it came, and while the answer played: the orchestrator had exactly one turn each time, and the whole answer was spoken.
 
 ## Load
 
-While it waits: about 3 % of one processor core of the server and 105 MB of memory. On a Mac: not measured.
+On the server, one thread, for each second of sound: wake word 9 ms, speech detector 8 ms (only while somebody speaks or news waits), loudness 0.3 ms. 105 MB of memory. On a Raspberry Pi: not measured; the estimates are in [raspberry-pi.md](raspberry-pi.md).
 
 ## What computer voices cannot prove
 

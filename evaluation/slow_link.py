@@ -79,7 +79,7 @@ if __name__ == "__main__":
             times = measure(sound.samples, where, delay, rate, small, keeps)
             print(
                 f"there and back {delay * 2000:3.0f} ms, up {rate * 8 / 1e6:3.0f} Mbit/s, "
-                f"{'Opus' if small else 'WAV ':4} {'open connection' if keeps else 'new connections'}: "
+                f"{'Vorbis' if small else 'WAV   ':4} {'open connection' if keeps else 'new connections'}: "
                 f"{statistics.median(times):.2f} ({max(times):.2f})",
                 flush=True,
             )

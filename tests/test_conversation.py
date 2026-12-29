@@ -126,6 +126,37 @@ def test_a_question_that_waits_for_a_yes_may_follow_other_questions():
         scene.hear("silence", 1.2)
 
 
+def test_only_the_answer_to_a_question_must_not_wait_for_the_server():
+    scene = Scene()
+    assert asks(scene.ask_something())[0].may_wait
+    scene.conversation.answered(Outcome(asked=True, confirms=True))
+    assert not asks(scene.hear("speech", 1) + scene.hear("silence", 1.2))[0].may_wait
+    assert asks(scene.ask_something())[0].may_wait
+
+
+def test_an_agent_that_waits_for_words_gets_time_and_as_many_questions_as_it_likes():
+    scene = Scene(Manner(most_follow_ups=2))
+    scene.ask_something()
+    for _ in range(6):
+        assert tones(scene.conversation.answered(Outcome(asked=True, expects_seconds=90))) == ["again"]
+        scene.hear("silence", 25)
+        request = asks(scene.hear("speech", 1) + scene.hear("silence", 1.2))[0]
+        assert not request.may_wait
+    scene.conversation.answered(Outcome(asked=True, expects_seconds=90))
+    assert tones(scene.hear("silence", 31)) == ["closed"]
+
+
+def test_a_tone_of_the_room_is_not_speech_but_what_is_said_into_it_is_kept():
+    scene = Scene()
+    scene.hear("wake")
+    assert scene.hear("speech", 0.4, tone=True) + scene.hear("silence", 2) == []
+    assert scene.state == "listening"
+    scene = Scene()
+    scene.hear("wake")
+    orders = scene.hear("speech", 0.4, tone=True) + scene.hear("speech", 1) + scene.hear("silence", 1.2)
+    assert len(asks(orders)[0].recording) / 32000 == pytest.approx(1.7, abs=0.1)
+
+
 def test_it_does_not_hear_its_own_voice_nor_the_echo_after_it():
     scene = Scene()
     scene.ask_something()

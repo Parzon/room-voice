@@ -76,6 +76,12 @@ def at_volume(sound: Sound, volume: float) -> Sound:
     return Sound(sound.rate, array("h", (int(n * volume) for n in _numbers(sound.samples))).tobytes())
 
 
+def fading(samples: bytes) -> bytes:
+    """The samples, becoming silent towards their end: a sound that is cut off without this clicks."""
+    numbers = _numbers(samples)
+    return array("h", (n * (len(numbers) - i) // len(numbers) for i, n in enumerate(numbers))).tobytes()
+
+
 def tones(notes: Sequence[tuple[float, float]], volume: float = 0.2) -> Sound:
     """Soft notes one after the other, each as (hertz, seconds)."""
     samples = array("h")

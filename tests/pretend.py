@@ -23,6 +23,8 @@ class Answer:
     sound_seconds: float = 0.5
     sound: bytes | None = None
     kind: str = "turn"
+    kinds: tuple[str, ...] = ()
+    expects: float | None = None
 
 
 @dataclass
@@ -72,11 +74,17 @@ class Pretend:
             "heard": answer.heard,
             "text": " ".join(answer.sentences[n] for n in ready),
             "sounds": [
-                {"n": n, "seconds": answer.sound_seconds, "text": answer.sentences[n], "kind": "answer"}
+                {
+                    "n": n,
+                    "seconds": answer.sound_seconds,
+                    "text": answer.sentences[n],
+                    "kind": (answer.kinds or ("answer",) * 99)[n],
+                }
                 for n in ready
             ],
             "sounds_complete": whole and answer.kind == "turn",
             "confirm": answer.confirm if whole else None,
+            "expects": answer.expects if whole else None,
         }
 
 

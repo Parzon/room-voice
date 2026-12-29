@@ -1,6 +1,6 @@
 [project]
 name = "room-voice"
-version = "0.1.0"
+version = "0.2.0"
 description = "A room microphone for a home server: waits for a wake word, listens, and speaks the answer"
 readme = "README.md"
 requires-python = ">=3.12"

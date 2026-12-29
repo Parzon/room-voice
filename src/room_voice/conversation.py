@@ -16,9 +16,12 @@ from room_voice.utterance import SPEECH_FROM, Rules, Utterance
 
 OWN_ECHO_SECONDS = 0.25
 """The room goes on sounding for a moment after the loudspeaker has stopped."""
+TONE_ECHO_SECONDS = 0.1
 MOST_QUESTIONS = 2
 """After so many questions of the agent in a row, it waits for the wake word again."""
 MOST_UNCLEAR = 2
+LONGEST_WAIT_SECONDS = 30.0
+"""An agent that asked something, like the Tutor, gives time to think; the microphone stays open no longer than this."""
 WAKE_WORD_SECONDS = 0.8
 
 
@@ -55,12 +58,14 @@ class Outcome:
     confirms     it waits for a yes or no
     unclear      nothing that was said could be understood
     silent       nothing was spoken, or the owner stopped it
+    expects_seconds   an agent waits so long for the owner's next words
     """
 
     asked: bool = False
     confirms: bool = False
     unclear: bool = False
     silent: bool = False
+    expects_seconds: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -114,15 +119,17 @@ class Conversation:
         self._utterance = Utterance(manner.rules)
         self._owner_level: float | None = None
         self._deaf_blocks = 0
+        self._tone_blocks = 0
         self._still_blocks = 0
         self._follow_ups = self._questions = self._unclear = 0
         self._was_asked = False
 
-    def hear(self, samples: bytes, clock: time, on_air: str | None) -> list[Order]:
+    def hear(self, samples: bytes, clock: time, on_air: str | None, tone: bool = False) -> list[Order]:
         """The next block of the microphone.
 
         `clock` is the time on the wall. `on_air` is the text that the loudspeaker says at this moment, None when it is
-        silent. While it speaks the room hears nothing, unless the microphone removes the echo itself.
+        silent. While it speaks the room hears nothing, unless the microphone removes the echo itself. `tone`: one of
+        the soft tones sounds, which the speech detector would take for a voice.
         """
         if self.muted:
             return []
@@ -135,9 +142,17 @@ class Conversation:
             if not self._deaf_blocks:
                 self._ears.forget()
             return []
+        self._tone_blocks = (
+            round(TONE_ECHO_SECONDS / BLOCK_SECONDS) if tone else max(0, self._tone_blocks - 1)
+        )
         if self.state == "listening":
             return self._record(samples)
         return self._wait_for_word(samples, clock)
+
+    def is_night(self, clock: time) -> bool:
+        """Whether these are quiet hours."""
+        hours = self._manner.quiet_hours
+        return hours is not None and hours.include(clock)
 
     def talk_key(self) -> list[Order]:
         """The key that does what the wake word does; while the owner speaks it means "that was all"."""
@@ -169,20 +184,22 @@ class Conversation:
         self.state = "asleep"
         self._start_afresh()
         self._unclear = self._unclear + 1 if outcome.unclear else 0
-        self._was_asked = outcome.asked or outcome.confirms
-        self._questions = self._questions + 1 if outcome.asked and not outcome.confirms else 0
+        self._was_asked = outcome.asked or outcome.confirms or outcome.expects_seconds > 0
+        is_awaited = outcome.confirms or outcome.expects_seconds > 0
+        self._questions = self._questions + 1 if outcome.asked and not is_awaited else 0
         may_go_on = (
             not self.muted
             and not outcome.silent
             and self._manner.follow_up_seconds > 0
             and self._unclear < MOST_UNCLEAR
             and self._questions < MOST_QUESTIONS
-            and self._follow_ups < self._manner.most_follow_ups
+            and (is_awaited or self._follow_ups < self._manner.most_follow_ups)
         )
         if not may_go_on:
             return []
         self._follow_ups += 1
-        self._listen(self._manner.follow_up_seconds)
+        longest = min(outcome.expects_seconds, LONGEST_WAIT_SECONDS)
+        self._listen(max(self._manner.follow_up_seconds, longest))
         return [Tone("again")]
 
     def failed(self) -> list[Order]:
@@ -218,9 +235,7 @@ class Conversation:
         self._levels.append(level(samples))
         if self._ears.wakes(samples):
             return self._called(max(self._levels))
-        quiet_hours = self._manner.quiet_hours
-        is_quiet = quiet_hours is not None and quiet_hours.include(clock)
-        if self.state != "asleep" or not self.news_waiting or is_quiet:
+        if self.state != "asleep" or not self.news_waiting or self.is_night(clock):
             self._still_blocks = 0
             return []
         self._still_blocks = 0 if self._ears.speech(samples) >= SPEECH_FROM else self._still_blocks + 1
@@ -256,7 +271,8 @@ class Conversation:
         )
 
     def _record(self, samples: bytes) -> list[Order]:
-        state = self._utterance.hear(samples, self._ears.speech(samples), level(samples))
+        speech = None if self._tone_blocks else self._ears.speech(samples)
+        state = self._utterance.hear(samples, speech, level(samples))
         return self._close_recording() if state in ("ended", "nothing") else []
 
     def _close_recording(self) -> list[Order]:
@@ -268,7 +284,8 @@ class Conversation:
         ask = Ask(
             self._utterance.recording(),
             self._utterance.started_seconds_ago,
-            self._unclear == MOST_UNCLEAR - 1,
+            last_try=self._unclear == MOST_UNCLEAR - 1,
+            may_wait=not self._was_asked,
         )
         self._start_afresh()
         return [Tone("sent"), ask]

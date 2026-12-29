@@ -1,5 +1,7 @@
 """The parts that need the installed packages. They are left out where those are missing, as in the sandbox."""
 
+import subprocess
+import sys
 from datetime import time
 from pathlib import Path
 
@@ -13,14 +15,14 @@ CALL = Path(__file__).parent / "sounds" / "hey-jarvis-what-time-is-it.wav"
 """Spoken by a stock voice of Kokoro 82M (Apache 2.0)."""
 
 
-def test_opus_is_small_and_comes_back():
+def test_packed_sound_is_small_and_comes_back():
     pytest.importorskip("soundfile")
     from room_voice.packing import pack, unpack
 
     sound = from_wav(CALL.read_bytes())
     data, kind = pack(sound)
     assert kind == "audio/ogg"
-    assert len(data) < len(sound.samples) / 5
+    assert len(data) < len(sound.samples) / 4
     again = unpack(data)
     assert again.seconds == pytest.approx(sound.seconds, abs=0.05)
     assert level(again.samples) == pytest.approx(level(sound.samples), abs=1.5)
@@ -64,3 +66,16 @@ def test_two_opinions_make_one():
     assert together((1.0, 0.0)) == pytest.approx(0.5)
     assert together((0.9, 0.9)) == pytest.approx(0.9)
     assert together((0.99, 0.2)) > 0.5 > together((0.8, 0.1))
+
+
+def test_no_library_reports_to_its_maker():
+    """ONNX Runtime does unless this is set before it is loaded, so the package sets it when it is loaded itself."""
+    code = "import room_voice.__main__, sys, os; print(os.environ['ORT_DISABLE_TELEMETRY'], 'onnxruntime' in sys.modules)"
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        env={"PYTHONPATH": ":".join(sys.path)},
+        check=True,
+    )
+    assert done.stdout.split() == ["1", "False"]

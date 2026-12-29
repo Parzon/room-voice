@@ -192,11 +192,13 @@ class Answering:
             while not stop.is_set():
                 give(turn)
                 for sentence in turn.sounds[collected:]:
+                    collected += 1
+                    if sentence.is_filler:
+                        continue  # the room has a soft sound for that
                     data = self._patiently(self._fetching(turn.id, sentence.n), stop)
                     if data is None:
                         return
                     give((sentence.text, sentence.n, unpack(data)))
-                    collected += 1
                 if turn.is_over or (turn.in_background and lets_go):
                     give(None)
                     return
@@ -243,10 +245,12 @@ def _is_unclear(turn: Turn) -> bool:
 
 
 def _outcome(turn: Turn) -> Outcome:
-    last = turn.sounds[-1].text if turn.sounds else ""
+    spoken = [sound.text for sound in turn.sounds if not sound.is_filler]
+    last = spoken[-1] if spoken else ""
     return Outcome(
         asked=last.rstrip().endswith("?"),
         confirms=turn.state == "confirm",
         unclear=_is_unclear(turn),
-        silent=not turn.sounds,
+        silent=not spoken,
+        expects_seconds=turn.expects_seconds,
     )
