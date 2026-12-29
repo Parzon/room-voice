@@ -1,0 +1,313 @@
+"""Run the room: feed the microphone to the conversation and carry out what it orders.
+
+One thread reads the microphone and decides. Answers, tones, small reports and the wait for news each have a thread of
+their own and give their results back through a queue, so that the ears never wait for the network.
+"""
+
+import queue
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from datetime import datetime
+
+from room_voice.answering import Answering, Mouth
+from room_voice.audio import Audio, AudioError, Microphone
+from room_voice.conversation import Ask, Conversation, Order, StopTalking, TellNews, Tone
+from room_voice.orchestrator import Orchestrator, OrchestratorError
+from room_voice.screen import GREEN, GREY, RED, YELLOW, Screen
+from room_voice.sound import BLOCK_SECONDS, SILENCE_LEVEL, Sound, at_volume, level, tones
+from room_voice.switch import MuteSwitch
+from room_voice.troubles import MICROPHONE_GONE, NO_SOUND, recorded, recording
+
+TONES = {
+    "listening": tones([(660, 0.07), (880, 0.09)]),
+    "again": tones([(880, 0.06)], 0.12),
+    "sent": tones([(660, 0.05)], 0.12),
+    "closed": tones([(440, 0.08)], 0.12),
+    "news": tones([(880, 0.09), (660, 0.09), (880, 0.12)]),
+}
+READ_SECONDS = 0.25
+GONE_SECONDS = 2.0
+ZEROS_SECONDS = 3.0
+LOOK_AGAIN_SECONDS = 2.0
+REOPEN_SECONDS = 15.0
+"""How often a microphone that only gives zeros is opened anew: the permission may have come."""
+NEWS_AGAIN_SECONDS = 60.0
+SERVER_AGAIN_SECONDS = 10.0
+
+
+class Room:
+    """One room. `clock` gives the time on the wall, for the quiet hours."""
+
+    def __init__(
+        self,
+        audio: Audio,
+        conversation: Conversation,
+        orchestrator: Orchestrator,
+        screen: Screen,
+        switch: MuteSwitch,
+        volume: float = 1.0,
+        wants_news: bool = True,
+        clock: Callable[[], datetime] = lambda: datetime.now().astimezone(),
+    ) -> None:
+        self._audio = audio
+        self._conversation = conversation
+        self._orchestrator = orchestrator
+        self._screen = screen
+        self._switch = switch
+        self._volume = volume
+        self._wants_news = wants_news
+        self._clock = clock
+        self._over = threading.Event()
+        self._events: queue.Queue[Callable[[], None]] = queue.Queue()
+        self._on_air: str | None = None
+        self._stop_talking = threading.Event()
+        self._microphone: Microphone | None = None
+        self._look_again_at = 0.0
+        self._last_block_at = 0.0
+        self._zero_blocks = 0
+        self._trouble = ""
+        self._server_trouble = ""
+        self._tones = ThreadPoolExecutor(1, "tones")
+        self._reports = ThreadPoolExecutor(1, "reports")
+        self._answering = Answering(orchestrator, Mouth(self._speak, self._report, self._show))
+
+    def press(self, key: str) -> None:
+        """A key: "talk", "mute" or "quit". May be called from any thread."""
+        if key == "quit":
+            self._over.set()
+        elif key == "mute":
+            self._switch.set(not self._switch.is_muted())
+        else:
+            self._events.put(lambda: self._carry_out(self._conversation.talk_key()))
+
+    def stop(self) -> None:
+        """End `run` soon. May be called from any thread."""
+        self._over.set()
+
+    def run(self) -> None:
+        """Listen until `stop`, or until the key for it is pressed."""
+        if self._wants_news:
+            threading.Thread(target=self._wait_for_news, name="news", daemon=True).start()
+        try:
+            while not self._over.is_set():
+                self._step()
+        finally:
+            self._stop_talking.set()
+            self._close_microphone()
+            self._tones.shutdown(wait=False, cancel_futures=True)
+            self._reports.shutdown(wait=False, cancel_futures=True)
+            self._screen.end()
+
+    def _step(self) -> None:
+        while not self._events.empty():
+            self._events.get()()
+        self._obey_switch()
+        self._show_state()
+        if self._conversation.muted:
+            self._over.wait(0.1)
+            return
+        if self._microphone is None and not self._open_microphone():
+            self._over.wait(0.1)
+            return
+        assert self._microphone is not None
+        samples = self._microphone.read(READ_SECONDS)
+        now = time.monotonic()
+        if samples is None:
+            if now - self._last_block_at > GONE_SECONDS:
+                self._lose_microphone(MICROPHONE_GONE)
+            return
+        self._last_block_at = now
+        self._notice_zeros(samples)
+        self._carry_out(self._conversation.hear(samples, self._clock().time(), self._on_air))
+
+    # The microphone
+
+    def _obey_switch(self) -> None:
+        muted = self._switch.is_muted()
+        if muted == self._conversation.muted:
+            return
+        self._conversation.set_muted(muted)
+        if muted:
+            self._close_microphone()
+            self._trouble = ""
+        self._screen.line("The microphone is off." if muted else "The microphone is on again.")
+
+    def _open_microphone(self) -> bool:
+        now = time.monotonic()
+        if now < self._look_again_at:
+            return False
+        try:
+            self._microphone = self._audio.open_microphone()
+        except AudioError as error:
+            self._look_again_at = now + LOOK_AGAIN_SECONDS
+            self._set_trouble(f"{error} I try again all the time.")
+            return False
+        self._last_block_at = now
+        self._zero_blocks = 0
+        self._conversation.interrupted_microphone()
+        return True
+
+    def _close_microphone(self) -> None:
+        if self._microphone is not None:
+            self._microphone.close()
+            self._microphone = None
+
+    def _lose_microphone(self, why: str) -> None:
+        self._close_microphone()
+        self._conversation.interrupted_microphone()
+        self._set_trouble(why)
+
+    def _notice_zeros(self, samples: bytes) -> None:
+        """A system that does not allow the microphone gives zeros instead of an error."""
+        if level(samples) > SILENCE_LEVEL:
+            self._zero_blocks = 0
+            self._set_trouble("")
+            return
+        self._zero_blocks += 1
+        if self._zero_blocks * BLOCK_SECONDS > REOPEN_SECONDS:
+            self._lose_microphone(NO_SOUND)
+        elif self._zero_blocks * BLOCK_SECONDS > ZEROS_SECONDS:
+            self._set_trouble(NO_SOUND)
+
+    def _set_trouble(self, text: str) -> None:
+        if text and text != self._trouble:
+            self._screen.line(text)
+        elif self._trouble and not text:
+            self._screen.line("The microphone works.")
+        self._trouble = text
+
+    # What the conversation orders
+
+    def _carry_out(self, orders: list[Order]) -> None:
+        for order in orders:
+            if isinstance(order, Tone):
+                self._tones.submit(self._play_tone, order.name)
+            elif isinstance(order, StopTalking):
+                self._stop_talking.set()
+            elif isinstance(order, Ask):
+                self._begin(self._ask, order)
+            elif isinstance(order, TellNews):
+                self._begin(self._tell_news)
+
+    def _begin(self, work: Callable[..., None], *values: object) -> None:
+        self._stop_talking.set()  # nothing old may go on speaking
+        self._stop_talking = threading.Event()
+        threading.Thread(
+            target=work, args=(*values, self._stop_talking), name=work.__name__, daemon=True
+        ).start()
+
+    def _ask(self, order: Ask, stop: threading.Event) -> None:
+        try:
+            outcome = self._answering.ask(order.recording, order.started_seconds_ago, order.last_try, stop)
+        except (OrchestratorError, AudioError) as error:
+            self._complain(error, stop)
+            self._later(stop, self._conversation.failed)
+        else:
+            self._later(stop, lambda: self._carry_out(self._conversation.answered(outcome)))
+
+    def _tell_news(self, stop: threading.Event) -> None:
+        """Speak everything that is still open, oldest first. What is not spoken now stays open."""
+        try:
+            for number, news in enumerate(self._orchestrator.news(0, 0)):
+                if stop.is_set() or self._conversation.muted or not self._orchestrator.claim(news.n):
+                    continue
+                if number == 0:
+                    self._play_tone("news")
+                self._answering.tell(news, stop)
+        except (OrchestratorError, AudioError) as error:
+            self._screen.line(str(error))
+        self._later(stop, self._conversation.news_told)
+
+    def _later(self, stop: threading.Event, what: Callable[[], object]) -> None:
+        """Do something in the thread that decides, unless the work was interrupted in the meantime."""
+
+        def unless_interrupted() -> None:
+            if not stop.is_set():
+                what()
+
+        self._events.put(unless_interrupted)
+
+    # The loudspeaker and the screen
+
+    def _speak(self, sound: Sound, text: str, stop: threading.Event) -> bool:
+        self._on_air = text
+        try:
+            return self._audio.play(at_volume(sound, self._volume), stop)
+        finally:
+            self._on_air = None
+
+    def _play_tone(self, name: str) -> None:
+        try:
+            self._audio.play(at_volume(TONES[name], self._volume), threading.Event())
+        except AudioError as error:
+            self._screen.line(str(error))
+
+    def _complain(self, error: Exception, stop: threading.Event) -> None:
+        self._screen.line(str(error))
+        if isinstance(error, AudioError) or stop.is_set():
+            return
+        assert isinstance(error, OrchestratorError)
+        name = recorded(error)
+        try:
+            self._speak(recording(name), "", stop)
+        except AudioError as problem:
+            self._screen.line(str(problem))
+
+    def _report(self, call: Callable[[], None]) -> None:
+        def ignore(result: "Future[None]") -> None:
+            if not result.cancelled() and isinstance(result.exception(), OrchestratorError):
+                self._server_trouble = str(result.exception())
+
+        if not self._over.is_set():
+            self._reports.submit(call).add_done_callback(ignore)
+
+    def _show(self, who: str, text: str) -> None:
+        self._screen.line(f"{'You:   ' if who == 'you' else 'Voice: '}{text}")
+
+    def _show_state(self) -> None:
+        state = self._conversation.state
+        news = " News is waiting." if self._conversation.news_waiting else ""
+        if self._conversation.muted:
+            self._screen.state("MUTED: the microphone is off. Press m to switch it on.", RED)
+        elif self._trouble:
+            self._screen.state("I hear nothing. See above.", RED)
+        elif state == "listening":
+            self._screen.state("LISTENING. Space: that was all. m: mute", GREEN)
+        elif self._on_air is not None:
+            self._screen.state("Speaking. Space: interrupt. m: mute", YELLOW)
+        elif state in ("answering", "news"):
+            self._screen.state("Thinking. m: mute", YELLOW)
+        elif self._server_trouble:
+            self._screen.state(f"{self._server_trouble} I keep trying.", RED)
+        else:
+            self._screen.state(
+                f'Waiting for "Hey Jarvis". Nothing leaves this room.{news} Space: talk. m: mute. q: quit',
+                GREY,
+            )
+
+    # News
+
+    def _wait_for_news(self) -> None:
+        """Learn that there is news, and whether the server can be reached. When to speak is decided elsewhere."""
+        last, whole_at = 0, time.monotonic()
+        while not self._over.is_set():
+            asked_at = time.monotonic()
+            try:
+                found = self._orchestrator.news(last)
+            except OrchestratorError as error:
+                self._server_trouble = str(error)
+                self._over.wait(SERVER_AGAIN_SECONDS)
+                last = 0
+                continue
+            self._server_trouble = ""
+            if found:
+                last = found[-1].n
+                self._events.put(self._note_news)
+            elif time.monotonic() - whole_at > NEWS_AGAIN_SECONDS:
+                last, whole_at = 0, time.monotonic()
+            self._over.wait(max(0.0, 1.0 - (time.monotonic() - asked_at)))
+
+    def _note_news(self) -> None:
+        self._conversation.news_waiting = True
