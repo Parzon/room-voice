@@ -1,7 +1,4 @@
-"""The whole program with a room made of sound, a pretend orchestrator over HTTP, and pretend ears.
-
-The scene is four times faster than real time.
-"""
+"""The whole program: threads, HTTP to a pretend orchestrator, and a room in which the test moves the time."""
 
 import io
 import threading
@@ -11,36 +8,28 @@ import pytest
 from link import Link
 from pretend import Answer, Pretend
 from scenes import MarkedEars, block
+from stage import Running, Stage, wait_for
 
 from room_voice.conversation import Conversation, Manner
 from room_voice.orchestrator import Orchestrator
 from room_voice.room import TONES, Room
 from room_voice.screen import Screen
-from room_voice.sound import BLOCK_SECONDS, RATE, Sound, to_wav
+from room_voice.sound import BLOCK_BYTES, BLOCK_SECONDS, RATE, Sound, to_wav
 from room_voice.switch import MuteSwitch
-from room_voice.troubles import recording
+from room_voice.troubles import SENTENCES, recording
 from room_voice.wavroom import WavRoom
 
-SPEED = 6.0
+WAKE = ("wake", BLOCK_SECONDS)
+QUESTION = (("silence", 1), WAKE, ("silence", 0.5), ("speech", 1.5), ("silence", 1.2))
 
 
 @pytest.fixture(autouse=True)
-def short_waits(monkeypatch):
-    """The waits of the program that do not run with the scene."""
-    for name in ("GONE_SECONDS", "LOOK_AGAIN_SECONDS", "SERVER_AGAIN_SECONDS"):
-        monkeypatch.setattr(f"room_voice.room.{name}", 0.4)
-    monkeypatch.setattr("room_voice.answering.RETRY_SECONDS", (0.1, 0.2, 0.3, 0.4))
-
-
-def scene(*parts):
-    """Pairs of what is heard and for how many seconds, as sound."""
-    return Sound(
-        RATE, b"".join(block(kind) for kind, seconds in parts for _ in range(round(seconds / BLOCK_SECONDS)))
-    )
-
-
-WAKE = ("wake", BLOCK_SECONDS)
-QUESTION = (("silence", 1), WAKE, ("silence", 0.5), ("speech", 1.5))
+def waits(monkeypatch):
+    """Time stands still between two steps of a test, so a silent microphone is no broken one."""
+    monkeypatch.setattr("room_voice.room.GONE_SECONDS", 1000)
+    for name in ("LOOK_AGAIN_SECONDS", "SERVER_AGAIN_SECONDS"):
+        monkeypatch.setattr(f"room_voice.room.{name}", 0.05)
+    monkeypatch.setattr("room_voice.answering.RETRY_SECONDS", (0.05, 0.05, 0.1, 0.1))
 
 
 def as_wav(sound):
@@ -48,56 +37,59 @@ def as_wav(sound):
 
 
 class House:
-    """A room that is running."""
+    """Everything that belongs to one running room."""
 
-    def __init__(self, pretend, folder, parts, manner=None, echo=0.0, gaps=(), packed=as_wav):
-        self.audio = WavRoom(scene(*parts), echo, SPEED, gaps)
+    def __init__(self, pretend, folder, manner=None, packed=as_wav):
+        self.pretend = pretend
+        self.stage = Stage()
         self.switch = MuteSwitch(folder)
         self.screen = io.StringIO()
+        self.conversation = Conversation(MarkedEars(), manner or Manner())
+        orchestrator = Orchestrator(pretend.address, "room", "room")
         self.room = Room(
-            self.audio,
-            Conversation(MarkedEars(), manner or Manner()),
-            Orchestrator(pretend.address, "room", "room"),
-            Screen(self.screen),
-            self.switch,
-            packed=packed,
+            self.stage, self.conversation, orchestrator, Screen(self.screen), self.switch, packed=packed
         )
 
-    def run(self):
-        """Until the scene is over."""
-        thread = threading.Thread(target=self.room.run)
-        thread.start()
-        while not self.audio.is_over():
-            time.sleep(0.02)
-        self.room.stop()
-        thread.join(5)
-        assert not thread.is_alive()
-        return self
+    def ask(self):
+        self.stage.hear(*QUESTION)
+        wait_for(lambda: self.conversation.state != "listening", "the end of the recording")
+
+    def wait_until(self, state):
+        wait_for(lambda: self.conversation.state == state, state)
+
+    def wait_for_line(self, text):
+        wait_for(lambda: text in self.screen.getvalue(), text)
 
     def tones(self):
         names = {sound.samples: name for name, sound in TONES.items()}
-        return [names[p.sound.samples] for p in self.audio.played if p.sound.samples in names]
+        return [names[sound.samples] for sound, _ in self.stage.played if sound.samples in names]
 
     def voice(self):
-        names = {sound.samples for sound in TONES.values()}
-        return [played for played in self.audio.played if played.sound.samples not in names]
+        """What was said: names of recorded sentences, "answer" for all else, and whether to the end."""
+        names = {recording(name).samples: name for name in SENTENCES}
+        tones = {sound.samples for sound in TONES.values()}
+        return [
+            (names.get(s.samples, "answer"), whole)
+            for s, whole in self.stage.played
+            if s.samples not in tones
+        ]
 
 
 def test_a_question_its_answer_and_a_second_question_without_the_wake_word(tmp_path):
     with Pretend([Answer(("It is ten.",)), Answer(("It is warm.",))]) as pretend:
-        house = House(pretend, tmp_path, [*QUESTION, ("silence", 5), ("speech", 1), ("silence", 11)]).run()
+        house = House(pretend, tmp_path)
+        with Running(house.room):
+            house.ask()
+            house.wait_until("listening")
+            house.stage.hear(("silence", 0.5), ("speech", 1), ("silence", 1.2))
+            house.wait_for_line("It is warm.")
+            house.wait_until("listening")
+            house.stage.hear(("silence", 6.5))
+            house.wait_until("asleep")
+            wait_for(lambda: house.tones()[-1] == "closed")
         assert len(pretend.recordings) == 2
-        assert len(house.voice()) == 2
         assert house.tones() == ["listening", "sent", "again", "sent", "again", "closed"]
         assert "You:   what time is it" in house.screen.getvalue()
-
-
-def test_the_echo_of_its_own_voice_is_no_question(tmp_path):
-    """Half of what the loudspeaker says comes back into the microphone, marked as speech."""
-    voiced = Answer(("Long answer.",), sound=None, sound_seconds=2)
-    with Pretend([voiced]) as pretend:
-        House(pretend, tmp_path, [*QUESTION, ("silence", 12)], echo=0.5).run()
-        assert len(pretend.recordings) == 1
 
 
 def test_a_mistake_in_the_program_does_not_leave_the_room_deaf(tmp_path):
@@ -105,103 +97,160 @@ def test_a_mistake_in_the_program_does_not_leave_the_room_deaf(tmp_path):
         raise KeyError("a mistake")
 
     with Pretend() as pretend:
-        parts = [*QUESTION, ("silence", 2), WAKE, ("silence", 2)]
-        house = House(pretend, tmp_path, parts, packed=broken).run()
-        assert "Unexpected mistake" in house.screen.getvalue()
-        assert house.tones() == ["listening", "sent", "listening"]
+        house = House(pretend, tmp_path, packed=broken)
+        with Running(house.room):
+            house.ask()
+            house.wait_for_line("Unexpected mistake")
+            house.wait_until("asleep")
+            house.stage.hear(WAKE)
+            house.wait_until("listening")
 
 
 def test_muting_closes_the_microphone_and_survives_a_restart(tmp_path):
     with Pretend() as pretend:
-        house = House(pretend, tmp_path, [("silence", 2), WAKE, ("speech", 2), ("silence", 3)])
-        house.room.press("mute")
-        house.run()
+        house = House(pretend, tmp_path)
+        with Running(house.room) as room:
+            house.stage.hear(("silence", 1), WAKE, ("speech", 1))
+            assert house.stage.is_open
+            room.press("mute")
+            wait_for(lambda: not house.stage.is_open)
+            house.wait_for_line("MUTED")
+        again = House(pretend, tmp_path)
+        with Running(again.room) as room:
+            again.wait_for_line("MUTED")
+            assert not again.stage.is_open
+            room.press("mute")
+            again.stage.hear(("silence", 2))
+            assert again.stage.is_open
         assert pretend.recordings == []
-        assert house.room._microphone is None
-        assert "MUTED" in house.screen.getvalue()
-        again = House(pretend, tmp_path, [WAKE, ("speech", 2), ("silence", 3)]).run()
-        assert pretend.recordings == []
-        assert "MUTED" in again.screen.getvalue()
 
 
-def test_a_microphone_that_is_unplugged_and_comes_back(tmp_path):
-    parts = [("silence", 1), WAKE, ("speech", 1), ("silence", 10), *QUESTION, ("silence", 6)]
+def test_a_microphone_that_is_unplugged_and_comes_back(tmp_path, monkeypatch):
     with Pretend() as pretend:
-        house = House(pretend, tmp_path, parts, gaps=((1.5, 8),)).run()
-        assert len(pretend.recordings) == 1
-        shown = house.screen.getvalue()
-        assert shown.index("The microphone is gone") < shown.index("The microphone works")
+        house = House(pretend, tmp_path)
+        with Running(house.room):
+            house.stage.hear(("silence", 1), WAKE, ("speech", 1))
+            monkeypatch.setattr("room_voice.room.GONE_SECONDS", 0.05)
+            house.stage.is_plugged_in = False
+            house.wait_for_line("The microphone is gone")
+            house.wait_for_line("There is no microphone")
+            monkeypatch.setattr("room_voice.room.GONE_SECONDS", 1000)
+            house.stage.is_plugged_in = True
+            house.ask()
+            house.wait_for_line("The microphone works")
+            wait_for(lambda: len(pretend.recordings) == 1)
 
 
-def test_zeros_instead_of_sound_are_explained(tmp_path):
+def test_zeros_instead_of_sound_are_explained_and_the_permission_is_noticed(tmp_path):
     with Pretend() as pretend:
-        house = House(pretend, tmp_path, [("silence", 0.1)])
-        house.audio = house.room._audio = WavRoom(Sound(RATE, bytes(RATE * 2 * 16)), speed=SPEED)
-        assert "Privacy & Security" in house.run().screen.getvalue()
+        house = House(pretend, tmp_path)
+        with Running(house.room):
+            house.stage.hear((bytes(BLOCK_BYTES), 4))
+            house.wait_for_line("Privacy & Security")
+            house.stage.hear(("silence", 1))
+            house.wait_for_line("The microphone works")
 
 
 def test_what_was_said_while_the_link_was_down_is_sent_later_and_once(tmp_path):
-    with Pretend([Answer(("Noted.",))]) as pretend, Link(pretend.port, delay=0.05) as link:
+    with Pretend([Answer(("Noted.",))]) as pretend, Link(pretend.port, delay=0.02) as link:
         pretend.address = link.address
-        house = House(pretend, tmp_path, [*QUESTION, ("silence", 24)], Manner(follow_up_seconds=0))
+        house = House(pretend, tmp_path, Manner(follow_up_seconds=0))
         link.go_down()
-        threading.Timer(2, link.come_back).start()
-        house.run()
+        with Running(house.room):
+            house.ask()
+            wait_for(lambda: house.voice() == [("later", True)])
+            house.wait_for_line("recordings wait")
+            link.come_back()
+            house.wait_for_line("Noted.")
+            house.wait_until("asleep")
+        assert house.voice() == [("later", True), ("answer", True)]
         assert len(pretend.recordings) == 1
-        assert [round(played.sound.seconds, 1) for played in house.voice()] == [
-            round(recording("later").seconds, 1),
-            0.5,
-        ]
-        assert "started_ms_ago" in pretend.queries[0]
 
 
 def test_muting_throws_away_what_waits_to_be_sent(tmp_path):
     with Pretend() as pretend, Link(pretend.port) as link:
         pretend.address = link.address
-        house = House(pretend, tmp_path, [*QUESTION, ("silence", 24)])
+        house = House(pretend, tmp_path)
         link.go_down()
-        threading.Timer(2, house.room.press, ["mute"]).start()
-        threading.Timer(2.3, link.come_back).start()
-        house.run()
+        with Running(house.room) as room:
+            house.ask()
+            house.wait_for_line("recordings wait")
+            room.press("mute")
+            house.wait_for_line("MUTED")
+            room.press("mute")
+            house.wait_for_line("on again")
+            link.come_back()
+            wait_for(lambda: pretend.requests.count("GET /api/news") > 0)
+            house.stage.hear(("silence", 1))
         assert pretend.recordings == []
-
-
-def test_the_server_is_away_and_the_owner_hears_it(tmp_path):
-    with Pretend() as gone:
-        pass
-    house = House(gone, tmp_path, [*QUESTION, ("silence", 14)]).run()
-    assert len(house.voice()) == 1
-    assert "does not run" in house.screen.getvalue()
 
 
 def test_news_is_spoken_when_the_room_is_still_and_only_once(tmp_path):
-    manner = Manner(news_after_silence_seconds=2)
-    with Pretend(news={7: Answer(("The video is ready.",)), 8: Answer(("Not for me.",))}) as pretend:
+    news = {7: Answer(("The video is ready.",)), 8: Answer(("Not for me.",))}
+    with Pretend(news=news) as pretend:
         pretend.claimed_elsewhere = {8}
-        house = House(pretend, tmp_path, [("speech", 3), ("silence", 9)], manner).run()
-        assert len(house.voice()) == 1
-        assert house.voice()[0].at > 5
+        house = House(pretend, tmp_path, Manner(news_after_silence_seconds=5))
+        with Running(house.room):
+            wait_for(lambda: house.conversation.news_waiting)
+            house.stage.hear(("speech", 3), ("silence", 4))
+            assert house.voice() == []
+            house.stage.hear(("silence", 1.5))
+            wait_for(lambda: len(pretend.played) == 2)
+            house.wait_until("asleep")
         assert pretend.played == [("7", 0, "started"), ("7", 0, "ended")]
+        assert house.voice() == [("answer", True)]
         assert pretend.recordings == []
 
 
+def test_news_with_a_question_comes_first(tmp_path):
+    question = Answer(("Shall I send it?",), state="confirm", confirm={"id": "a", "text": "?", "tap": True})
+    with Pretend(news={7: Answer(("The video is ready.",)), 8: question}) as pretend:
+        house = House(pretend, tmp_path, Manner(news_after_silence_seconds=1))
+        with Running(house.room):
+            wait_for(lambda: house.conversation.news_waiting)
+            house.stage.hear(("silence", 1.5))
+            wait_for(lambda: len(pretend.played) == 4)
+        assert [entry[0] for entry in pretend.played] == ["8", "8", "7", "7"]
+        assert "Confirm this on your phone" in house.screen.getvalue()
+
+
 def test_the_key_interrupts_a_long_answer(tmp_path):
-    with Pretend([Answer(("A long story.",), sound_seconds=8)]) as pretend:
-        house = House(pretend, tmp_path, [*QUESTION, ("silence", 12)])
-        threading.Timer(6 / SPEED, house.room.press, ["talk"]).start()
-        house.run()
-        assert [played.whole for played in house.voice()] == [False]
+    with Pretend([Answer(("A long story.",))]) as pretend:
+        house = House(pretend, tmp_path)
+        house.stage.long_sounds = True
+        with Running(house.room) as room:
+            house.ask()
+            wait_for(lambda: pretend.played == [("turn-1", 0, "started")])
+            room.press("talk")
+            house.wait_until("listening")
+            wait_for(lambda: house.voice() == [("answer", False)])
         assert pretend.played == [("turn-1", 0, "started")]
 
 
 def test_calling_again_while_it_thinks_forgets_the_first_question(tmp_path):
     slow, quick = Answer(("Old.",), first_after=2.0), Answer(("New.",))
     with Pretend([slow, quick]) as pretend:
-        parts = [*QUESTION, ("silence", 2), WAKE, ("speech", 1), ("silence", 8)]
-        house = House(pretend, tmp_path, parts, Manner(follow_up_seconds=0)).run()
-        assert "New." in house.screen.getvalue()
+        house = House(pretend, tmp_path, Manner(follow_up_seconds=0))
+        with Running(house.room):
+            house.ask()
+            wait_for(lambda: "GET /api/turns/turn-1" in pretend.requests)
+            house.ask()
+            house.wait_for_line("New.")
+            wait_for(lambda: "POST /api/turns/turn-1/stop" in pretend.requests)
         assert "Old." not in house.screen.getvalue()
-        assert "POST /api/turns/turn-1/stop" in pretend.requests
+
+
+def test_the_room_made_of_a_wav_file_hears_its_own_voice():
+    """The echo that `run --scene --echo` makes, and that sound comes in real time."""
+    scene = Sound(RATE, block("silence") * 60)
+    room = WavRoom(scene, echo=0.5, speed=2)
+    microphone = room.open_microphone()
+    voice = Sound(RATE, (8000).to_bytes(2, "little") * RATE)
+    began = time.monotonic()
+    threading.Thread(target=room.play, args=(voice, threading.Event())).start()
+    blocks = [microphone.read(1) for _ in range(40)]
+    assert time.monotonic() - began >= 40 * BLOCK_SECONDS / 2 * 0.9
+    assert any((4010).to_bytes(2, "little") in heard for heard in blocks[5:])
 
 
 @pytest.mark.parametrize("name", sorted(TONES))

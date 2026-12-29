@@ -2,7 +2,7 @@
 
 import pytest
 
-from room_voice.orchestrator import OrchestratorError, check_address, read_turn
+from room_voice.orchestrator import Orchestrator, OrchestratorError, check_address, read_turn
 
 
 @pytest.mark.parametrize(
@@ -54,3 +54,11 @@ def test_a_turn_with_a_mistake_is_refused(change):
 def test_a_question_needs_a_tap_unless_it_says_that_it_does_not():
     assert read_turn({**GOOD, "confirm": {"text": "Open?"}}).needs_tap
     assert not read_turn({**GOOD, "confirm": {"text": "Open?", "tap": False}}).needs_tap
+
+
+@pytest.mark.parametrize("items", [5, ["a"], [{}], [{"n": "1", "turn": "a"}], [None]])
+def test_news_with_a_mistake_is_an_error_in_words(items, monkeypatch):
+    orchestrator = Orchestrator("http://127.0.0.1:1", "room", "room")
+    monkeypatch.setattr(orchestrator, "_json", lambda *_, **__: {"items": items})
+    with pytest.raises(OrchestratorError, match="understand"):
+        orchestrator.news(0)

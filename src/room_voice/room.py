@@ -217,9 +217,9 @@ class Room:
         try:
             outcome = self._answering.ask(recording, stop)
         except (OrchestratorError, AudioError) as error:
-            keeps = isinstance(error, UnreachableError) and recording.ask.may_wait and not stop.is_set()
+            keeps = isinstance(error, UnreachableError) and recording.ask.may_wait
             if keeps:
-                self._events.put(lambda: self._kept.put_back(recording))
+                self._events.put(lambda: self._keep(recording))
             self._screen.line(str(error))
             if isinstance(error, OrchestratorError):
                 self._server_trouble = str(error)
@@ -230,6 +230,10 @@ class Room:
             self._later(stop, self._conversation.failed)
         else:
             self._later(stop, lambda: self._carry_out(self._conversation.answered(outcome)))
+
+    def _keep(self, recording: Recording) -> None:
+        if not self._conversation.muted:  # muting throws away what was not sent yet
+            self._kept.put_back(recording)
 
     def _send_kept(self) -> None:
         """The server is there: send the oldest recording that waits, if the room is free."""
@@ -243,9 +247,13 @@ class Room:
         self._begin(self._ask, recording)
 
     def _tell_news(self, stop: Interruption) -> None:
-        """Speak everything that is still open, oldest first. What is not spoken now stays open."""
+        """Speak everything that is still open: first what waits for an answer of the owner, then the oldest. What is
+        not spoken now stays open."""
         try:
-            for number, news in enumerate(self._orchestrator.news(0, 0)):
+            waiting = sorted(
+                self._orchestrator.news(0, 0), key=lambda news: (not news.turn.confirm_text, news.n)
+            )
+            for number, news in enumerate(waiting):
                 if stop.is_set() or self._conversation.muted or not self._orchestrator.claim(news.n):
                     continue
                 if number == 0:
@@ -308,7 +316,8 @@ class Room:
             self._reports.submit(insist)
 
     def _show(self, who: str, text: str) -> None:
-        self._screen.line(f"{'You:   ' if who == 'you' else 'Voice: '}{text}")
+        names = {"you": "You:   ", "answer": "Voice: ", "note": "       "}
+        self._screen.line(f"{names[who]}{text}")
 
     def _show_state(self) -> None:
         state = self._conversation.state

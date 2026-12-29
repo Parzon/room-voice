@@ -72,7 +72,7 @@ class Mouth:
 
     play(sound, text, stop)   returns when the sound is over, False if `stop` was set before that
     report(call)              does a small message in the background, in order, and forgets its errors
-    show(who, text)           puts a line on the screen; who is "you" or "answer"
+    show(who, text)           puts a line on the screen; who is "you", "answer" or "note"
     """
 
     play: Callable[[Sound, str, threading.Event], bool]
@@ -151,6 +151,8 @@ class Answering:
             except queue.Empty:
                 continue
             if item is None:
+                if latest.needs_tap:
+                    self._mouth.show("note", "Confirm this on your phone; saying yes is not enough.")
                 return _outcome(latest)
             if isinstance(item, OrchestratorError):
                 raise item
@@ -203,6 +205,8 @@ class Answering:
             give(OrchestratorError("The orchestrator sent a sound that I cannot play."))
         except OrchestratorError as error:
             give(error)
+        except Exception as error:  # noqa: BLE001  whoever waits for the next sentence must not wait for ever
+            give(OrchestratorError(f"Unexpected mistake in the program: {error!r}"))
 
     def _fetching(self, turn_id: str, n: int) -> Callable[[], bytes]:
         return lambda: self._orchestrator.sound(turn_id, n)

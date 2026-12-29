@@ -191,7 +191,12 @@ class Orchestrator:
         items = self._json("GET", f"/api/news?{query}", wait_seconds=wait_seconds).get("items", [])
         if not isinstance(items, list):
             raise OrchestratorError("The orchestrator answered something that I do not understand.")
-        return [News(_whole(item, "n"), read_turn(item, "turn")) for item in items if isinstance(item, dict)]
+        try:
+            return [News(_whole(item, "n"), read_turn(item, "turn")) for item in items]
+        except (AttributeError, TypeError) as error:
+            raise OrchestratorError(
+                "The orchestrator answered something that I do not understand."
+            ) from error
 
     def claim(self, news_n: int) -> bool:
         """Ask to be the one device that speaks this news. False when another one does, or has done."""

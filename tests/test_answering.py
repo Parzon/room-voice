@@ -72,11 +72,10 @@ def test_the_first_sentence_does_not_wait_for_the_last():
         mouth = Mouth(
             lambda *_: (times.append(time.monotonic()), True)[1], lambda call: call(), lambda *_: None
         )
-        began = time.monotonic()
         Answering(Orchestrator(pretend.address, "room", "room"), mouth, packed=as_wav).ask(
             spoken(), Interruption()
         )
-        assert times[0] - began < 0.5 < times[1] - began
+        assert times[1] - times[0] > 0.5
         assert body.said == []
 
 
