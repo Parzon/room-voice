@@ -235,10 +235,9 @@ def test_news_waits_for_the_end_of_the_quiet_hours():
     scene.conversation.news_waiting = True
     scene.clock = time(23, 30)
     assert scene.hear("silence", 60) == []
-    scene.clock = time(7, 59)
-    assert scene.hear("silence", 1) == []
+    assert scene.ears.asked_for_speech == 0
     scene.clock = time(8, 0)
-    assert scene.hear("silence", 1) == [TellNews()]
+    assert scene.hear("silence", 21) == [TellNews()]
 
 
 def test_news_never_opens_the_microphone_and_the_wake_word_interrupts_it():

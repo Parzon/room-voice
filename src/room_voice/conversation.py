@@ -221,13 +221,12 @@ class Conversation:
         if self._ears.wakes(samples):
             return self._called(max(self._levels))
         self._before.append(samples)
-        if self.state != "asleep" or not self.news_waiting:
+        quiet_hours = self._manner.quiet_hours
+        is_quiet = quiet_hours is not None and quiet_hours.include(clock)
+        if self.state != "asleep" or not self.news_waiting or is_quiet:
             self._still_blocks = 0
             return []
         self._still_blocks = 0 if self._ears.speech(samples) >= SPEECH_FROM else self._still_blocks + 1
-        quiet_hours = self._manner.quiet_hours
-        if quiet_hours is not None and quiet_hours.include(clock):
-            return []
         if self._still_blocks * BLOCK_SECONDS < self._manner.news_after_silence_seconds:
             return []
         self.state, self.news_waiting = "news", False

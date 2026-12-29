@@ -57,7 +57,15 @@ def openwakeword() -> Score:
     return lambda block: float(next(iter(model.predict(block).values())))
 
 
-ENGINES = {"micro": micro, "livekit": livekit, "openwakeword": openwakeword}
+def room_voice() -> Score:
+    """What the program uses: the first two together."""
+    from room_voice.ears import LocalEars
+
+    ears = LocalEars(MODELS / "livekit" / "hey_jarvis.onnx", 0.5)
+    return lambda block: ears.score(block.tobytes())
+
+
+ENGINES = {"micro": micro, "livekit": livekit, "openwakeword": openwakeword, "room_voice": room_voice}
 
 
 def scores(engine: str, sound: Sound) -> NDArray[np.float32]:

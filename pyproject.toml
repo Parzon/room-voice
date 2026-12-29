@@ -6,8 +6,9 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
-    # the wake word; needs numpy and onnxruntime and nothing else to listen
+    # the wake word: two engines that check each other (docs/wake-word.md)
     "livekit-wakeword==2.2.0",
+    "pymicro-wakeword==2.5.0",
     # is somebody speaking? Silero, compiled, without another copy of a machine learning library
     "pysilero-vad==3.4.1",
     # microphone and loudspeaker on macOS and Linux

@@ -33,7 +33,7 @@ class Settings:
     microphone: str = ""
     speaker: str = ""
     volume: float = 1.0
-    wake_threshold: float = 0.8
+    wake_threshold: float = 0.5
     silence_seconds: float = 1.0
     follow_up_seconds: float = 6.0
     interrupt_by_voice: bool = False
