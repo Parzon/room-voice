@@ -12,11 +12,12 @@ dependencies = [
     "pysilero-vad==3.4.1",
     # microphone and loudspeaker on macOS and Linux
     "sounddevice==0.5.6",
+    # Opus: a tenth of the bytes of a WAV file, for a slow link
+    "soundfile==0.14.0",
 ]
 
 [project.scripts]
 room-voice = "room_voice.__main__:main"
-
 
 [dependency-groups]
 dev = ["ruff==0.17.8", "mypy==2.5.0", "pytest>=8"]

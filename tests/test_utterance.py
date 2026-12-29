@@ -77,3 +77,10 @@ def test_nothing_changes_after_the_end():
     length = len(utterance.recording())
     assert hear(utterance, 1, 0.9) == "ended"
     assert len(utterance.recording()) == length
+
+
+def test_whoever_speaks_long_may_think_longer():
+    utterance = Utterance(Rules())
+    hear(utterance, 5, 0.9)
+    assert hear(utterance, 1.4, 0.1) == "speaking"
+    assert hear(utterance, 0.3, 0.1) == "ended"

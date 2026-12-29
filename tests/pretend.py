@@ -35,6 +35,8 @@ class Pretend:
     fail_sounds: int = 0
     fail_turns: int = 0
     port: int = 0
+    remembers_keys: bool = True
+    keys: dict[str, str] = field(default_factory=dict)
     requests: list[str] = field(default_factory=list)
     recordings: list[bytes] = field(default_factory=list)
     queries: list[dict[str, str]] = field(default_factory=list)
@@ -78,6 +80,7 @@ class Pretend:
 
 class _Handler(BaseHTTPRequestHandler):
     box: Pretend
+    protocol_version = "HTTP/1.1"
 
     def log_message(self, *_: object) -> None:
         pass
@@ -95,7 +98,7 @@ class _Handler(BaseHTTPRequestHandler):
         box.requests.append(f"GET {path}")
         parts = path.strip("/").split("/")
         if path == "/health":
-            self._send({"ok": True})
+            self._send({"ok": True, "remembers_keys": box.remembers_keys})
         elif path == "/api/news":
             self._news(int(query["after"]), float(query["wait"]))
         elif len(parts) == 5 and parts[3] == "sounds":
@@ -110,7 +113,7 @@ class _Handler(BaseHTTPRequestHandler):
             if box.fail_turns:
                 box.fail_turns -= 1
                 self.close_connection = True
-                self.connection.close()
+                self.connection.shutdown(2)
                 return
             end = time.monotonic() + float(query["wait"])
             while box.view(parts[2])["version"] <= int(query["after"]) and time.monotonic() < end:
@@ -155,14 +158,21 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _hear(self, body: bytes, query: str) -> None:
         box = self.box
-        assert self.headers["Content-Type"] == "audio/wav"
-        box.recordings.append(body)
-        box.queries.append({key: values[0] for key, values in parse_qs(query).items()})
-        if box.break_after_sending:
-            self.close_connection = True
-            self.connection.close()
+        assert self.headers["Content-Type"] in ("audio/wav", "audio/ogg")
+        if len(body) < int(self.headers["Content-Length"]):
+            return  # half a recording is no recording
+        values = {key: values[0] for key, values in parse_qs(query).items()}
+        if box.remembers_keys and values["key"] in box.keys:
+            self._send(box.view(box.keys[values["key"]]))
             return
+        box.recordings.append(body)
+        box.queries.append(values)
+        box.keys[values["key"]] = f"turn-{len(box.recordings)}"
         turn_id = f"turn-{len(box.recordings)}"
         answer = box.answers[min(len(box.recordings), len(box.answers)) - 1]
         box.turns[turn_id] = (answer, time.monotonic())
+        if box.break_after_sending:
+            self.close_connection = True
+            self.connection.shutdown(2)
+            return
         self._send(box.view(turn_id), 201)

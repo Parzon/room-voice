@@ -73,11 +73,17 @@ class Tone:
 
 @dataclass(frozen=True)
 class Ask:
-    """Send this recording to the orchestrator. `last_try`: if it is unclear again, say nothing."""
+    """Send this recording to the orchestrator.
+
+    last_try    if it is unclear again, say nothing
+    may_wait    it may be sent later when the server cannot be reached now. Not so for the answer to a question: a
+                yes that arrives ten minutes later may mean something else
+    """
 
     recording: bytes
     started_seconds_ago: float
-    last_try: bool
+    last_try: bool = False
+    may_wait: bool = True
 
 
 @dataclass(frozen=True)
@@ -112,6 +118,7 @@ class Conversation:
         self._deaf_blocks = 0
         self._still_blocks = 0
         self._follow_ups = self._questions = self._unclear = 0
+        self._was_asked = False
 
     def hear(self, samples: bytes, clock: time, on_air: str | None) -> list[Order]:
         """The next block of the microphone.
@@ -164,6 +171,7 @@ class Conversation:
         self.state = "asleep"
         self._start_afresh()
         self._unclear = self._unclear + 1 if outcome.unclear else 0
+        self._was_asked = outcome.asked or outcome.confirms
         self._questions = self._questions + 1 if outcome.asked and not outcome.confirms else 0
         may_go_on = (
             not self.muted
@@ -185,6 +193,14 @@ class Conversation:
             self.state = "asleep"
             self._start_afresh()
         return []
+
+    def sends_kept(self) -> bool:
+        """Whether a recording that waited for the server may be sent now. If so, its answer is what comes next."""
+        if self.muted or self.state != "asleep":
+            return False
+        self._called_afresh()
+        self.state = "answering"
+        return True
 
     def news_told(self) -> None:
         """The news is over. It does not open the microphone: nobody has called."""
@@ -219,7 +235,7 @@ class Conversation:
 
     def _called(self, owner_level: float | None) -> list[Order]:
         orders: list[Order] = [StopTalking()] if self.state in ("answering", "news") else []
-        self._follow_ups = self._questions = self._unclear = 0
+        self._called_afresh()
         self._owner_level = owner_level
         kept = list(self._before)
         self._start_afresh()
@@ -227,6 +243,10 @@ class Conversation:
         for samples in kept:
             self._utterance.hear(samples, 0.0, level(samples))
         return [*orders, Tone("listening")]
+
+    def _called_afresh(self) -> None:
+        self._follow_ups = self._questions = self._unclear = 0
+        self._was_asked = False
 
     def _listen(self, wait_seconds: float) -> None:
         self.state = "listening"

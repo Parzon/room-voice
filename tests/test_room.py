@@ -8,6 +8,7 @@ import threading
 import time
 
 import pytest
+from link import Link
 from pretend import Answer, Pretend
 from scenes import MarkedEars, block
 
@@ -17,9 +18,18 @@ from room_voice.room import TONES, Room
 from room_voice.screen import Screen
 from room_voice.sound import BLOCK_SECONDS, RATE, Sound
 from room_voice.switch import MuteSwitch
+from room_voice.troubles import recording
 from room_voice.wavroom import WavRoom
 
-SPEED = 4.0
+SPEED = 6.0
+
+
+@pytest.fixture(autouse=True)
+def short_waits(monkeypatch):
+    """The waits of the program that do not run with the scene."""
+    for name in ("GONE_SECONDS", "LOOK_AGAIN_SECONDS", "SERVER_AGAIN_SECONDS"):
+        monkeypatch.setattr(f"room_voice.room.{name}", 0.4)
+    monkeypatch.setattr("room_voice.answering.RETRY_SECONDS", (0.1, 0.2, 0.3, 0.4))
 
 
 def scene(*parts):
@@ -70,7 +80,7 @@ class House:
 
 def test_a_question_its_answer_and_a_second_question_without_the_wake_word(tmp_path):
     with Pretend([Answer(("It is ten.",)), Answer(("It is warm.",))]) as pretend:
-        house = House(pretend, tmp_path, [*QUESTION, ("silence", 4), ("speech", 1), ("silence", 10)]).run()
+        house = House(pretend, tmp_path, [*QUESTION, ("silence", 5), ("speech", 1), ("silence", 11)]).run()
         assert len(pretend.recordings) == 2
         assert len(house.voice()) == 2
         assert house.tones() == ["listening", "sent", "again", "sent", "again", "closed"]
@@ -99,9 +109,9 @@ def test_muting_closes_the_microphone_and_survives_a_restart(tmp_path):
 
 
 def test_a_microphone_that_is_unplugged_and_comes_back(tmp_path):
-    parts = [("silence", 1), WAKE, ("speech", 1), ("silence", 19), *QUESTION, ("silence", 4)]
+    parts = [("silence", 1), WAKE, ("speech", 1), ("silence", 10), *QUESTION, ("silence", 6)]
     with Pretend() as pretend:
-        house = House(pretend, tmp_path, parts, gaps=((1.5, 12),)).run()
+        house = House(pretend, tmp_path, parts, gaps=((1.5, 8),)).run()
         assert len(pretend.recordings) == 1
         shown = house.screen.getvalue()
         assert shown.index("The microphone is gone") < shown.index("The microphone works")
@@ -112,6 +122,32 @@ def test_zeros_instead_of_sound_are_explained(tmp_path):
         house = House(pretend, tmp_path, [("silence", 0.1)])
         house.audio = house.room._audio = WavRoom(Sound(RATE, bytes(RATE * 2 * 16)), speed=SPEED)
         assert "Privacy & Security" in house.run().screen.getvalue()
+
+
+def test_what_was_said_while_the_link_was_down_is_sent_later_and_once(tmp_path):
+    with Pretend([Answer(("Noted.",))]) as pretend, Link(pretend.port, delay=0.05) as link:
+        pretend.address = link.address
+        house = House(pretend, tmp_path, [*QUESTION, ("silence", 24)], Manner(follow_up_seconds=0))
+        link.go_down()
+        threading.Timer(2, link.come_back).start()
+        house.run()
+        assert len(pretend.recordings) == 1
+        assert [round(played.sound.seconds, 1) for played in house.voice()] == [
+            round(recording("later").seconds, 1),
+            0.5,
+        ]
+        assert "started_ms_ago" in pretend.queries[0]
+
+
+def test_muting_throws_away_what_waits_to_be_sent(tmp_path):
+    with Pretend() as pretend, Link(pretend.port) as link:
+        pretend.address = link.address
+        house = House(pretend, tmp_path, [*QUESTION, ("silence", 24)])
+        link.go_down()
+        threading.Timer(2, house.room.press, ["mute"]).start()
+        threading.Timer(2.3, link.come_back).start()
+        house.run()
+        assert pretend.recordings == []
 
 
 def test_the_server_is_away_and_the_owner_hears_it(tmp_path):

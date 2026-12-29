@@ -13,13 +13,19 @@ SPEECH_FROM = 0.5
 """From this probability on, a block is speech."""
 SMOOTH_BLOCKS = 5
 """The level is the highest of this many blocks (160 ms), because a voice is quiet between two syllables."""
+LONG_SPEECH_SECONDS = 4.0
+MORE_SILENCE_SECONDS = 0.6
+"""Whoever dictates an idea stops to think; after a short command everybody wants the answer."""
 KEPT_BEFORE_SECONDS = 0.3
 KEPT_AFTER_SECONDS = 0.3
 
 
 @dataclass(frozen=True)
 class Rules:
-    """When something that is said begins, ends, or is not there at all. Seconds and decibels."""
+    """When something that is said begins, ends, or is not there at all. Seconds and decibels.
+
+    `silence_seconds` ends a short sentence; after LONG_SPEECH_SECONDS of speech it takes MORE_SILENCE_SECONDS more.
+    """
 
     silence_seconds: float = 1.0
     wait_seconds: float = 6.0
@@ -92,7 +98,8 @@ class Utterance:
             return "nothing" if now >= self._rules.wait_seconds else "waiting"
         if now >= self._rules.longest_seconds:
             return "ended"
-        if silent < self._rules.silence_seconds:
+        is_long = self._spoken * BLOCK_SECONDS > LONG_SPEECH_SECONDS
+        if silent < self._rules.silence_seconds + (MORE_SILENCE_SECONDS if is_long else 0):
             return "speaking"
         if self._has_words():
             return "ended"

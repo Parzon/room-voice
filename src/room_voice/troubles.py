@@ -9,6 +9,7 @@ from room_voice.sound import Sound, from_wav
 FOLDER = Path(__file__).parent / "sounds"
 SENTENCES = {
     "unreachable": "I cannot reach the server at the moment.",
+    "later": "I cannot reach the server. I will send it as soon as I can.",
     "unsure": "The connection broke. I am not sure whether that arrived.",
     "problem": "Something is wrong. The details are on the screen.",
 }
