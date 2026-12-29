@@ -1,5 +1,7 @@
 """The parts that need the installed packages. They are left out where those are missing, as in the sandbox."""
 
+import subprocess
+import sys
 from datetime import time
 from pathlib import Path
 
@@ -64,3 +66,16 @@ def test_two_opinions_make_one():
     assert together((1.0, 0.0)) == pytest.approx(0.5)
     assert together((0.9, 0.9)) == pytest.approx(0.9)
     assert together((0.99, 0.2)) > 0.5 > together((0.8, 0.1))
+
+
+def test_no_library_reports_to_its_maker():
+    """ONNX Runtime does unless this is set before it is loaded, so the package sets it when it is loaded itself."""
+    code = "import room_voice.__main__, sys, os; print(os.environ['ORT_DISABLE_TELEMETRY'], 'onnxruntime' in sys.modules)"
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        env={"PYTHONPATH": ":".join(sys.path)},
+        check=True,
+    )
+    assert done.stdout.split() == ["1", "False"]

@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import getpass
 import os
 import platform
 import shutil
@@ -66,8 +67,10 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--scene", type=Path, metavar="WAV", help="hear this file instead of the microphone")
     run.add_argument("--echo", type=float, default=0.0, help="how much of the voice the scene hears (0 to 1)")
     command("check", _check, "try the microphone, the loudspeaker and the server, one after the other")
+    command("try", _try, "the first ten minutes with a new microphone board, test by test")
     command("fetch", _fetch, "download the wake word model (7 MB)")
     setup = command("setup", _setup, "write the settings")
+    setup.add_argument("--board", action="store_true", help="use the microphone board reSpeaker XVF3800")
     setup.add_argument("address", help="where the orchestrator is, like https://server.my-tailnet.ts.net")
     for name, muted in (("mute", True), ("unmute", False)):
         switch = command(name, _mute, f"switch the microphone {'off' if muted else 'on'}")
@@ -75,6 +78,7 @@ def _parser() -> argparse.ArgumentParser:
     at_login = command("login", _login, "start with the login on a Mac, or not any more")
     at_login.add_argument("wish", choices=("on", "off"))
     command("remove", _remove, "remove the program and everything it has written")
+    command("service-file", _service_file, "print the systemd service for a Raspberry Pi")
     command("agent", _agent, "answer one request of the orchestrator from standard input")
     return parser
 
@@ -155,6 +159,38 @@ def _check(_: argparse.Namespace) -> int:
     return 0 if upkeep.check(lambda: _sound_card(settings), orchestrator, model_file(), print) else 1
 
 
+def _try(_: argparse.Namespace) -> int:
+    from room_voice.board import BoardError, find_board
+    from room_voice.ears import LocalEars
+    from room_voice.soundcard import SoundCard
+    from room_voice.trying import Trial
+
+    settings = _settings()
+    lock = only_one(state_folder())
+    if lock is None:
+        print(
+            "The program is running and holds the microphone. First: sudo systemctl stop room-voice",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        board = find_board()
+    except BoardError as error:
+        print(error, file=sys.stderr)
+        board = None
+    ears = LocalEars(require(model_file()), settings.wake_threshold)
+
+    def open_audio(channel: int) -> Audio:
+        return SoundCard(settings.microphone, settings.speaker, channel)
+
+    def ready(text: str) -> None:
+        input(f"{text}: ")
+
+    with lock:
+        Trial(open_audio, ears, board, print, ready, time.sleep).run()
+    return 0
+
+
 def _fetch(_: argparse.Namespace) -> int:
     print(
         "The wake word model is here now." if fetch(model_file()) else "The wake word model was here already."
@@ -163,7 +199,7 @@ def _fetch(_: argparse.Namespace) -> int:
 
 
 def _setup(arguments: argparse.Namespace) -> int:
-    upkeep.write_address(settings_file(), arguments.address)
+    upkeep.write_address(settings_file(), arguments.address, arguments.board)
     print(f"Written to {settings_file()}")
     return 0
 
@@ -183,6 +219,12 @@ def _remove(_: argparse.Namespace) -> int:
     return 0
 
 
+def _service_file(_: argparse.Namespace) -> int:
+    template = (Path(__file__).parent / "room-voice.service").read_text(encoding="utf-8")
+    print(upkeep.service_file(template, getpass.getuser(), Path.home()), end="")
+    return 0
+
+
 def _mute(arguments: argparse.Namespace) -> int:
     MuteSwitch(state_folder()).set(arguments.muted)
     print("The microphone is off." if arguments.muted else "The microphone is on again.")
@@ -198,7 +240,7 @@ def _run_quietly(command: Sequence[str]) -> int:
 
 def _login(arguments: argparse.Namespace) -> int:
     if platform.system() != "Darwin":
-        print("This is for a Mac. On Linux, see docs/room-voice.service.", file=sys.stderr)
+        print("This is for a Mac. On Linux, see pi/install.sh.", file=sys.stderr)
         return 1
 
     if arguments.wish == "off":

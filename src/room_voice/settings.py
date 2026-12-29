@@ -18,6 +18,7 @@ LIMITS = {
     "volume": (0.0, 1.0),
     "news_after_silence_seconds": (0.0, 3600.0),
 }
+SERVICE_FOLDER = Path("/var/lib/room-voice")
 WHOLE_LIMITS = {"most_follow_ups": (0, 50), "microphone_channel": (1, 8)}
 
 
@@ -53,7 +54,12 @@ def settings_file() -> Path:
 
 
 def state_folder() -> Path:
-    """Where the program notes that it is muted, and that it runs. No sound is ever kept."""
+    """Where the program notes that it is muted, and that it runs. No sound is ever kept.
+
+    As a service it has a folder of the system. The commands must look there too, or they would turn another switch.
+    """
+    if SERVICE_FOLDER.is_dir():
+        return SERVICE_FOLDER
     folder = os.environ.get("XDG_STATE_HOME") or "~/.local/state"
     return Path(folder).expanduser() / "room-voice"
 

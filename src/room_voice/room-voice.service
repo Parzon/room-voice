@@ -1,0 +1,27 @@
+# Written by pi/install.sh, which puts in the user's name and home. Look at it with: systemctl status room-voice
+[Unit]
+Description=Room Voice: waits for "Hey Jarvis"
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+User=@USER@
+ExecStart=@HOME@/.local/bin/room-voice run
+Environment=PYTHONDONTWRITEBYTECODE=1
+Restart=on-failure
+RestartSec=3
+TimeoutStartSec=180
+# It says every five seconds that it is alive. If it does not for a minute, it is started again.
+WatchdogSec=60
+Nice=-5
+# The switch "muted" is the only thing it ever writes, in /var/lib/room-voice, and only when somebody turns it.
+StateDirectory=room-voice
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

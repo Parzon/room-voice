@@ -5,6 +5,7 @@ import io
 import json
 import os
 import plistlib
+import socket
 import subprocess
 import sys
 import termios
@@ -17,17 +18,19 @@ import pytest
 from pretend import Pretend
 from stage import wait_for
 
+import room_voice
 from room_voice import login, models
 from room_voice.__main__ import main
 from room_voice.agent import NOT_HERE, serve
 from room_voice.orchestrator import Orchestrator
 from room_voice.quiet import QuietHours
 from room_voice.screen import Keys, Screen
+from room_voice.service import tell_systemd
 from room_voice.settings import Settings, SettingsError, read_settings
 from room_voice.sound import RATE, Sound, SoundError, at_volume, from_wav, level, to_wav, tones
 from room_voice.switch import MuteSwitch, only_one
 from room_voice.troubles import SENTENCES, recording
-from room_voice.upkeep import check, remove
+from room_voice.upkeep import check, remove, service_file, write_address
 from room_voice.wavroom import WavRoom
 
 
@@ -212,6 +215,38 @@ def test_setup_keeps_the_other_settings(tmp_path, monkeypatch, capsys):
     assert settings.quiet_from == time(21, 0)
     assert main(["setup", "http://example.com"]) == 1
     assert "unprotected" in capsys.readouterr().err
+
+
+def test_setup_for_the_board_keeps_what_was_chosen(tmp_path):
+    file = tmp_path / "settings.toml"
+    write_address(file, "server.tail12.ts.net", with_board=True)
+    assert (
+        read_settings(file.read_text()).microphone == read_settings(file.read_text()).speaker == "reSpeaker"
+    )
+    file.write_text('speaker = "Jabra"\n')
+    for _ in range(2):
+        write_address(file, "server.tail12.ts.net", with_board=True)
+    settings = read_settings(file.read_text())
+    assert (settings.microphone, settings.speaker) == ("reSpeaker", "Jabra")
+
+
+def test_the_service_belongs_to_the_user():
+    template = (Path(room_voice.__file__).parent / "room-voice.service").read_text()
+    text = service_file(template, "ana", Path("/home/ana"))
+    assert "User=ana\n" in text
+    assert "ExecStart=/home/ana/.local/bin/room-voice run\n" in text
+    assert "@" not in text
+
+
+def test_systemd_is_told_and_its_absence_is_no_error(tmp_path, monkeypatch):
+    monkeypatch.delenv("NOTIFY_SOCKET", raising=False)
+    tell_systemd("READY=1")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as listener:
+        listener.bind(str(tmp_path / "s"))
+        monkeypatch.setenv("NOTIFY_SOCKET", str(tmp_path / "s"))
+        tell_systemd("WATCHDOG=1")
+        assert listener.recv(100) == b"WATCHDOG=1"
+    tell_systemd("WATCHDOG=1")
 
 
 def test_the_screen_shows_each_state_once_and_no_control_characters():
