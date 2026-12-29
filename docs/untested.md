@@ -7,7 +7,7 @@ The program was written on a Linux server without a microphone. Everything behin
 | Done | With |
 |---|---|
 | All packages install from ready-made files for the 64-bit system (Python 3.13, glibc 2.41, Debian 13) | an emulated Cortex-A53 (QEMU 10.0), which refuses newer instructions as the real one would |
-| All tests pass there, also those with the real wake word engines; 15 minutes of listening without a fault | the same |
+| All 187 tests pass there, also those with the real wake word engines. In another run one failed (the one that starts a shell script again and again), and earlier runs broke off; see below. 15 minutes of listening without a fault | the same |
 | `pi/install.sh` twice, and `remove` | the same, with stand-ins for `sudo`, `systemctl` and Tailscale |
 | systemd restarts the program when it freezes | a transient service on the server |
 | Lights and mute button | a stand-in that answers as the maker's documents say |
