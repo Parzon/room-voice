@@ -34,6 +34,7 @@ class Pretend:
     break_after_sending: bool = False
     fail_sounds: int = 0
     fail_turns: int = 0
+    port: int = 0
     requests: list[str] = field(default_factory=list)
     recordings: list[bytes] = field(default_factory=list)
     queries: list[dict[str, str]] = field(default_factory=list)
@@ -44,7 +45,7 @@ class Pretend:
 
     def __enter__(self) -> "Pretend":
         handler = type("Handler", (_Handler,), {"box": self})
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.server = ThreadingHTTPServer(("127.0.0.1", self.port), handler)
         self.server.daemon_threads = True
         self.port = self.server.server_port
         self.address = f"http://127.0.0.1:{self.port}"
@@ -58,9 +59,7 @@ class Pretend:
     def view(self, turn_id: str) -> dict:
         answer, began = self.turns[turn_id]
         passed = time.monotonic() - began
-        ready = [
-            n for n in range(len(answer.sentences)) if passed >= answer.first_after + n * answer.between
-        ]
+        ready = [n for n in range(len(answer.sentences)) if passed >= answer.first_after + n * answer.between]
         whole = len(ready) == len(answer.sentences) and passed >= answer.first_after
         return {
             "id": turn_id,

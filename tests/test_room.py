@@ -1,0 +1,157 @@
+"""The whole program with a room made of sound, a pretend orchestrator over HTTP, and pretend ears.
+
+The scene is four times faster than real time.
+"""
+
+import io
+import threading
+import time
+
+import pytest
+from pretend import Answer, Pretend
+from scenes import MarkedEars, block
+
+from room_voice.conversation import Conversation, Manner
+from room_voice.orchestrator import Orchestrator
+from room_voice.room import TONES, Room
+from room_voice.screen import Screen
+from room_voice.sound import BLOCK_SECONDS, RATE, Sound
+from room_voice.switch import MuteSwitch
+from room_voice.wavroom import WavRoom
+
+SPEED = 4.0
+
+
+def scene(*parts):
+    """Pairs of what is heard and for how many seconds, as sound."""
+    return Sound(
+        RATE, b"".join(block(kind) for kind, seconds in parts for _ in range(round(seconds / BLOCK_SECONDS)))
+    )
+
+
+WAKE = ("wake", BLOCK_SECONDS)
+QUESTION = (("silence", 1), WAKE, ("silence", 0.5), ("speech", 1.5))
+
+
+class House:
+    """A room that is running."""
+
+    def __init__(self, pretend, folder, parts, manner=None, echo=0.0, gaps=()):
+        self.audio = WavRoom(scene(*parts), echo, SPEED, gaps)
+        self.switch = MuteSwitch(folder)
+        self.screen = io.StringIO()
+        self.room = Room(
+            self.audio,
+            Conversation(MarkedEars(), manner or Manner()),
+            Orchestrator(pretend.address, "room", "room"),
+            Screen(self.screen),
+            self.switch,
+        )
+
+    def run(self):
+        """Until the scene is over."""
+        thread = threading.Thread(target=self.room.run)
+        thread.start()
+        while not self.audio.is_over():
+            time.sleep(0.02)
+        self.room.stop()
+        thread.join(5)
+        assert not thread.is_alive()
+        return self
+
+    def tones(self):
+        names = {sound.samples: name for name, sound in TONES.items()}
+        return [names[p.sound.samples] for p in self.audio.played if p.sound.samples in names]
+
+    def voice(self):
+        names = {sound.samples for sound in TONES.values()}
+        return [played for played in self.audio.played if played.sound.samples not in names]
+
+
+def test_a_question_its_answer_and_a_second_question_without_the_wake_word(tmp_path):
+    with Pretend([Answer(("It is ten.",)), Answer(("It is warm.",))]) as pretend:
+        house = House(pretend, tmp_path, [*QUESTION, ("silence", 4), ("speech", 1), ("silence", 10)]).run()
+        assert len(pretend.recordings) == 2
+        assert len(house.voice()) == 2
+        assert house.tones() == ["listening", "sent", "again", "sent", "again", "closed"]
+        assert "You:   what time is it" in house.screen.getvalue()
+
+
+def test_the_echo_of_its_own_voice_is_no_question(tmp_path):
+    """Half of what the loudspeaker says comes back into the microphone, marked as speech."""
+    voiced = Answer(("Long answer.",), sound=None, sound_seconds=2)
+    with Pretend([voiced]) as pretend:
+        House(pretend, tmp_path, [*QUESTION, ("silence", 12)], echo=0.5).run()
+        assert len(pretend.recordings) == 1
+
+
+def test_muting_closes_the_microphone_and_survives_a_restart(tmp_path):
+    with Pretend() as pretend:
+        house = House(pretend, tmp_path, [("silence", 2), WAKE, ("speech", 2), ("silence", 3)])
+        house.room.press("mute")
+        house.run()
+        assert pretend.recordings == []
+        assert house.room._microphone is None
+        assert "MUTED" in house.screen.getvalue()
+        again = House(pretend, tmp_path, [WAKE, ("speech", 2), ("silence", 3)]).run()
+        assert pretend.recordings == []
+        assert "MUTED" in again.screen.getvalue()
+
+
+def test_a_microphone_that_is_unplugged_and_comes_back(tmp_path):
+    parts = [("silence", 1), WAKE, ("speech", 1), ("silence", 19), *QUESTION, ("silence", 4)]
+    with Pretend() as pretend:
+        house = House(pretend, tmp_path, parts, gaps=((1.5, 12),)).run()
+        assert len(pretend.recordings) == 1
+        shown = house.screen.getvalue()
+        assert shown.index("The microphone is gone") < shown.index("The microphone works")
+
+
+def test_zeros_instead_of_sound_are_explained(tmp_path):
+    with Pretend() as pretend:
+        house = House(pretend, tmp_path, [("silence", 0.1)])
+        house.audio = house.room._audio = WavRoom(Sound(RATE, bytes(RATE * 2 * 16)), speed=SPEED)
+        assert "Privacy & Security" in house.run().screen.getvalue()
+
+
+def test_the_server_is_away_and_the_owner_hears_it(tmp_path):
+    with Pretend() as gone:
+        pass
+    house = House(gone, tmp_path, [*QUESTION, ("silence", 14)]).run()
+    assert len(house.voice()) == 1
+    assert "does not run" in house.screen.getvalue()
+
+
+def test_news_is_spoken_when_the_room_is_still_and_only_once(tmp_path):
+    manner = Manner(news_after_silence_seconds=2)
+    with Pretend(news={7: Answer(("The video is ready.",)), 8: Answer(("Not for me.",))}) as pretend:
+        pretend.claimed_elsewhere = {8}
+        house = House(pretend, tmp_path, [("speech", 3), ("silence", 9)], manner).run()
+        assert len(house.voice()) == 1
+        assert house.voice()[0].at > 5
+        assert pretend.played == [("7", 0, "started"), ("7", 0, "ended")]
+        assert pretend.recordings == []
+
+
+def test_the_key_interrupts_a_long_answer(tmp_path):
+    with Pretend([Answer(("A long story.",), sound_seconds=8)]) as pretend:
+        house = House(pretend, tmp_path, [*QUESTION, ("silence", 12)])
+        threading.Timer(6 / SPEED, house.room.press, ["talk"]).start()
+        house.run()
+        assert [played.whole for played in house.voice()] == [False]
+        assert pretend.played == [("turn-1", 0, "started")]
+
+
+def test_calling_again_while_it_thinks_forgets_the_first_question(tmp_path):
+    slow, quick = Answer(("Old.",), first_after=2.0), Answer(("New.",))
+    with Pretend([slow, quick]) as pretend:
+        parts = [*QUESTION, ("silence", 2), WAKE, ("speech", 1), ("silence", 8)]
+        house = House(pretend, tmp_path, parts, Manner(follow_up_seconds=0)).run()
+        assert "New." in house.screen.getvalue()
+        assert "Old." not in house.screen.getvalue()
+        assert "POST /api/turns/turn-1/stop" in pretend.requests
+
+
+@pytest.mark.parametrize("name", sorted(TONES))
+def test_the_tones_are_short(name):
+    assert TONES[name].seconds < 0.4

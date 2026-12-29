@@ -11,7 +11,7 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 
-from room_voice.answering import Answering, Mouth
+from room_voice.answering import Answering, Interruption, Mouth
 from room_voice.audio import Audio, AudioError, Microphone
 from room_voice.conversation import Ask, Conversation, Order, StopTalking, TellNews, Tone
 from room_voice.orchestrator import Orchestrator, OrchestratorError
@@ -62,7 +62,7 @@ class Room:
         self._over = threading.Event()
         self._events: queue.Queue[Callable[[], None]] = queue.Queue()
         self._on_air: str | None = None
-        self._stop_talking = threading.Event()
+        self._stop_talking = Interruption()
         self._microphone: Microphone | None = None
         self._look_again_at = 0.0
         self._last_block_at = 0.0
@@ -193,12 +193,12 @@ class Room:
 
     def _begin(self, work: Callable[..., None], *values: object) -> None:
         self._stop_talking.set()  # nothing old may go on speaking
-        self._stop_talking = threading.Event()
+        self._stop_talking = Interruption()
         threading.Thread(
             target=work, args=(*values, self._stop_talking), name=work.__name__, daemon=True
         ).start()
 
-    def _ask(self, order: Ask, stop: threading.Event) -> None:
+    def _ask(self, order: Ask, stop: Interruption) -> None:
         try:
             outcome = self._answering.ask(order.recording, order.started_seconds_ago, order.last_try, stop)
         except (OrchestratorError, AudioError) as error:
@@ -207,7 +207,7 @@ class Room:
         else:
             self._later(stop, lambda: self._carry_out(self._conversation.answered(outcome)))
 
-    def _tell_news(self, stop: threading.Event) -> None:
+    def _tell_news(self, stop: Interruption) -> None:
         """Speak everything that is still open, oldest first. What is not spoken now stays open."""
         try:
             for number, news in enumerate(self._orchestrator.news(0, 0)):

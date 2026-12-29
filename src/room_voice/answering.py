@@ -24,6 +24,32 @@ LEAST_SECONDS_BETWEEN_QUESTIONS = 0.2
 """In case the orchestrator does not hold a waiting request."""
 
 
+class Interruption(threading.Event):
+    """Set when the owner does not want to hear more. Then something can be done at once, although the thread that
+    follows the answer may be waiting for the network for another 20 seconds."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._then: Callable[[], None] | None = None
+        self._changing = threading.Lock()
+
+    def set(self) -> None:
+        """Interrupt. Only the first time counts."""
+        with self._changing:
+            then = None if self.is_set() else self._then
+            super().set()
+        if then is not None:
+            then()
+
+    def when_set(self, then: Callable[[], None]) -> None:
+        """Do `then` at the interruption, or now if it has been."""
+        with self._changing:
+            self._then = then
+            late = self.is_set()
+        if late:
+            then()
+
+
 @dataclass(frozen=True)
 class Mouth:
     """What speaking needs from outside.
@@ -54,7 +80,7 @@ class Answering:
         self._clock = clock
 
     def ask(
-        self, recording: bytes, started_seconds_ago: float, last_try: bool, stop: threading.Event
+        self, recording: bytes, started_seconds_ago: float, last_try: bool, stop: Interruption
     ) -> Outcome:
         """Send a recording and speak the answer. Raises OrchestratorError when there is none.
 
@@ -74,7 +100,7 @@ class Answering:
                 self._pause(RETRY_SECONDS[number])
         return self._follow(turn, stop, last_try, self._orchestrator.played)
 
-    def tell(self, news: News, stop: threading.Event) -> Outcome:
+    def tell(self, news: News, stop: Interruption) -> Outcome:
         """Speak a piece of news that this device has claimed."""
 
         def played(_: str, n: int, event: str) -> None:
@@ -83,10 +109,16 @@ class Answering:
         return self._follow(news.turn, stop, False, played)
 
     def _follow(
-        self, turn: Turn, stop: threading.Event, last_try: bool, played: Callable[[str, int, str], None]
+        self, turn: Turn, stop: Interruption, last_try: bool, played: Callable[[str, int, str], None]
     ) -> Outcome:
         spoken = 0
         shown = False
+
+        def stop_turn() -> None:
+            if not turn.is_over:
+                self._mouth.report(lambda: self._orchestrator.stop(turn.id))
+
+        stop.when_set(stop_turn)
         while not stop.is_set():
             if turn.heard and not shown:
                 self._mouth.show("you", turn.heard)
@@ -102,8 +134,6 @@ class Answering:
             if turn.is_over:
                 return _outcome(turn)
             turn = self._newer(turn, stop)
-        if not turn.is_over:
-            self._mouth.report(lambda: self._orchestrator.stop(turn.id))
         return Outcome(silent=True)
 
     def _say(
