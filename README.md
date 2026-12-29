@@ -56,8 +56,8 @@ Measured with computer voices and free recordings, not yet with people. Details 
 |---|---|
 | "Hey Jarvis" missed, quiet room, near and far | 4 % and 5 % of 304 calls |
 | missed beside a television 10 dB below the voice, or as loud as it | 8 %, 51 % |
-| False alarms | @@FALSE@@ |
-| Whole request recorded, in quiet and with kitchen noise | 144 of 144 |
+| False alarms | 2 in 18.8 hours of books, films and meetings; 1 of them in the 6 hours that were not used for tuning |
+| Whole request recorded, in quiet and with kitchen noise | 96 of 96 |
 | Request with a pause of 0.5 s, 0.8 s, 1.2 s in the middle | whole in 48, 36, 0 of 48 |
 | It stops listening after | 0.9 s |
 | From there to the first sound of the answer, 150 ms away from an overloaded server | 1.1 s |

@@ -16,7 +16,16 @@ Not in the table: Picovoice Porcupine (its free tier ended in June 2026), nanowa
 
 ## False alarms
 
-@@ALARMS@@
+How often each engine woke up although nobody said the word, for each hour of sound:
+
+| Sound | Hours | **Both together (used)** | microWakeWord | LiveKit | openWakeWord |
+|---|---|---|---|---|---|
+| Books read aloud (LibriSpeech dev-clean, 40 readers) | 5.4 | 0 | 0 | 0 | 0 |
+| Three old films, dialogue and music | 4.6 | **0.2** (1 alarm) | 0.2 | 0 | 0.4 (2 alarms) |
+| Meetings, microphone on the table (AMI, 7 meetings) | 2.8 | 0 | 0 | 0 | 0 in the first 0.9 h |
+| **New sound, used for nothing else:** other books (test-clean, 40 readers), a fourth film | 6.0 | **0.2** (1 alarm) | | | |
+
+The thresholds were chosen with the first three lines, so only the last one is a fair test. There the program woke up once in six hours, at "he dropped a handful". All in all: two alarms in 18.8 hours of talk without a pause. For the first three lines the figures of "both together" were put together from the scores of the two engines; the program itself went over the last line.
 
 ## Missed calls
 
