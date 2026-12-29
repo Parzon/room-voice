@@ -41,7 +41,10 @@ def answer(order: dict[str, Any], folder: Path, settings: Settings) -> str:
 
 def serve(line: str, folder: Path, settings: Settings, write: Callable[[str], None]) -> None:
     """Speak the agent protocol: one JSON object in, JSON lines out. Raises ValueError for anything else."""
-    order = json.loads(line)
+    try:
+        order = json.loads(line)
+    except (ValueError, RecursionError):
+        order = None
     if not isinstance(order, dict):
-        raise ValueError("the request must be a JSON object")
+        raise ValueError("The room microphone did not get a request that it can read.")
     write(json.dumps({"reply": answer(order, folder, settings)}))

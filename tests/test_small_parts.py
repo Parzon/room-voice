@@ -194,7 +194,7 @@ def test_the_agent_mutes_but_never_unmutes(tmp_path):
 
 @pytest.mark.parametrize("line", ["", "[]", "{"])
 def test_the_agent_refuses_what_is_no_request(tmp_path, line):
-    with pytest.raises(ValueError):  # noqa: PT011
+    with pytest.raises(ValueError, match="did not get a request"):
         serve(line, tmp_path, Settings(), lambda _: None)
 
 

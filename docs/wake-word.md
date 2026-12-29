@@ -22,7 +22,7 @@ Not in the table: Picovoice Porcupine (its free tier ended in June 2026), nanowa
 
 A faint microphone does not matter: the same 38 calls woke it 36 times at -10, -26, -40 and -50 dB, and 35 times at -60 dB.
 
-**Similar words** wake it too: "Hey Travis" 52 of 76, "Hey, jar this" 73 of 76, "Hey Davis" 10 of 76, "Hey Charlie" 3 of 76. "Hey Harvey", "Hey Marvin", "Okay James", and "Jarvis" in the middle of a sentence: 1 of 380.
+**Similar words** wake it too: "Hey Travis" 52 of 76, "Hey, jar this" 73 of 76, "Hey Davis" 10 of 76, "Hey Charlie" 3 of 76. "Hey Harvey", "Hey Marvin", "Okay James", and "Jarvis" alone or in the middle of a sentence: 1 of 380.
 
 ## The end of a sentence
 
