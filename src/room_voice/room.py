@@ -23,6 +23,7 @@ from room_voice.orchestrator import (
     UnreachableError,
     UnsureError,
 )
+from room_voice.packing import pack
 from room_voice.screen import GREEN, GREY, RED, YELLOW, Screen
 from room_voice.sound import BLOCK_SECONDS, SILENCE_LEVEL, Sound, at_volume, level, tones
 from room_voice.switch import MuteSwitch
@@ -47,7 +48,7 @@ REPORT_AGAIN_SECONDS = (0.5, 2.0, 5.0)
 
 
 class Room:
-    """One room. `clock` gives the time on the wall, for the quiet hours."""
+    """One room. `clock` gives the time on the wall, for the quiet hours; `packed` makes a sound file to be sent."""
 
     def __init__(
         self,
@@ -59,6 +60,7 @@ class Room:
         volume: float = 1.0,
         wants_news: bool = True,
         clock: Callable[[], datetime] = lambda: datetime.now().astimezone(),
+        packed: Callable[[Sound], tuple[bytes, str]] = pack,
     ) -> None:
         self._audio = audio
         self._conversation = conversation
@@ -81,7 +83,8 @@ class Room:
         self._tones = ThreadPoolExecutor(1, "tones")
         self._reports = ThreadPoolExecutor(1, "reports")
         self._kept = Kept()
-        self._answering = Answering(orchestrator, Mouth(self._speak, self._report, self._show))
+        mouth = Mouth(self._speak, self._report, self._show)
+        self._answering = Answering(orchestrator, mouth, packed=packed)
 
     def press(self, key: str) -> None:
         """A key: "talk", "mute" or "quit". May be called from any thread."""
@@ -222,6 +225,9 @@ class Room:
                 self._server_trouble = str(error)
                 self._say_recorded("later" if keeps else recorded(error), stop)
             self._later(stop, self._conversation.failed)
+        except Exception as error:  # noqa: BLE001  a mistake in here must not leave the room deaf for ever
+            self._screen.line(f"Unexpected mistake in the program: {error!r}")
+            self._later(stop, self._conversation.failed)
         else:
             self._later(stop, lambda: self._carry_out(self._conversation.answered(outcome)))
 
@@ -247,6 +253,8 @@ class Room:
                 self._answering.tell(news, stop)
         except (OrchestratorError, AudioError) as error:
             self._screen.line(str(error))
+        except Exception as error:  # noqa: BLE001  as above
+            self._screen.line(f"Unexpected mistake in the program: {error!r}")
         self._later(stop, self._conversation.news_told)
 
     def _later(self, stop: threading.Event, what: Callable[[], object]) -> None:

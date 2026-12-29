@@ -36,6 +36,7 @@ class Settings:
     wake_threshold: float = 0.5
     silence_seconds: float = 1.0
     follow_up_seconds: float = 6.0
+    most_follow_ups: int = 4
     interrupt_by_voice: bool = False
     news: bool = True
     news_after_silence_seconds: float = 20.0
@@ -76,6 +77,8 @@ def _checked(name: str, value: Any, default: Any) -> Any:
         if isinstance(value, bool) or not isinstance(value, int | float) or not least <= value <= most:
             raise SettingsError(f"{name} must be a number from {least:g} to {most:g}")
         return float(value)
+    if name == "most_follow_ups" and (type(value) is not int or not 0 <= value <= 50):
+        raise SettingsError("most_follow_ups must be a whole number from 0 to 50")
     if type(value) is not type(default):
         raise SettingsError(f"{name} must be {'true or false' if isinstance(default, bool) else 'a text'}")
     if name == "device" and not NAME.fullmatch(value):

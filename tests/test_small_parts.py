@@ -9,6 +9,7 @@ import sys
 import threading
 import time as clock
 from datetime import time
+from pathlib import Path
 
 import pytest
 from pretend import Pretend
@@ -48,6 +49,7 @@ def test_settings_have_defaults_and_can_be_changed():
         ("quiet_to = 8", "quiet_to"),
         ('orchestrator = "http://example.com"', "unprotected"),
         ('device = "my room"', "device"),
+        ("most_follow_ups = 2.5", "most_follow_ups"),
         ("wakeword = 1", "wakeword"),
         ("news = ", "TOML"),
     ],
@@ -260,3 +262,9 @@ def test_the_check_names_what_is_wrong(tmp_path):
     assert "Privacy & Security" not in check_lines(tmp_path, loud)
     assert "Privacy & Security" in check_lines(tmp_path, Sound(RATE, bytes(RATE * 2 * 20)))
     assert "room-voice fetch" in check_lines(tmp_path, loud)
+
+
+def test_the_page_about_settings_shows_the_real_defaults():
+    page = (Path(__file__).parent.parent / "docs" / "settings.toml").read_text()
+    assert read_settings(page) == Settings()
+    assert all(f"\n{name} = " in page for name in Settings.__dataclass_fields__)

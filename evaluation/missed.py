@@ -3,7 +3,7 @@
 usage: missed.py ENGINE CLIP_FOLDER NOISE_FOLDER RESULT_FILE     run (finished conditions are not repeated)
        missed.py report RESULT_FILE ENGINE=THRESHOLD...          per cent missed, and the similar words that woke it
 
-CLIP_FOLDER holds WHAT-VOICE-SPEED.wav (see make_clips.py); NOISE_FOLDER holds one long recording per kind of noise.
+CLIP_FOLDER holds WHAT-VOICE-SPEED.wav; NOISE_FOLDER holds one long recording per kind of noise.
 """
 
 import json

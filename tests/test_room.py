@@ -16,7 +16,7 @@ from room_voice.conversation import Conversation, Manner
 from room_voice.orchestrator import Orchestrator
 from room_voice.room import TONES, Room
 from room_voice.screen import Screen
-from room_voice.sound import BLOCK_SECONDS, RATE, Sound
+from room_voice.sound import BLOCK_SECONDS, RATE, Sound, to_wav
 from room_voice.switch import MuteSwitch
 from room_voice.troubles import recording
 from room_voice.wavroom import WavRoom
@@ -43,10 +43,14 @@ WAKE = ("wake", BLOCK_SECONDS)
 QUESTION = (("silence", 1), WAKE, ("silence", 0.5), ("speech", 1.5))
 
 
+def as_wav(sound):
+    return to_wav(sound), "audio/wav"
+
+
 class House:
     """A room that is running."""
 
-    def __init__(self, pretend, folder, parts, manner=None, echo=0.0, gaps=()):
+    def __init__(self, pretend, folder, parts, manner=None, echo=0.0, gaps=(), packed=as_wav):
         self.audio = WavRoom(scene(*parts), echo, SPEED, gaps)
         self.switch = MuteSwitch(folder)
         self.screen = io.StringIO()
@@ -56,6 +60,7 @@ class House:
             Orchestrator(pretend.address, "room", "room"),
             Screen(self.screen),
             self.switch,
+            packed=packed,
         )
 
     def run(self):
@@ -93,6 +98,17 @@ def test_the_echo_of_its_own_voice_is_no_question(tmp_path):
     with Pretend([voiced]) as pretend:
         House(pretend, tmp_path, [*QUESTION, ("silence", 12)], echo=0.5).run()
         assert len(pretend.recordings) == 1
+
+
+def test_a_mistake_in_the_program_does_not_leave_the_room_deaf(tmp_path):
+    def broken(_):
+        raise KeyError("a mistake")
+
+    with Pretend() as pretend:
+        parts = [*QUESTION, ("silence", 2), WAKE, ("silence", 2)]
+        house = House(pretend, tmp_path, parts, packed=broken).run()
+        assert "Unexpected mistake" in house.screen.getvalue()
+        assert house.tones() == ["listening", "sent", "listening"]
 
 
 def test_muting_closes_the_microphone_and_survives_a_restart(tmp_path):

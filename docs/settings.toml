@@ -22,6 +22,9 @@ silence_seconds = 1.0
 # How long it listens after an answer, without the wake word. 0: not at all.
 follow_up_seconds = 6.0
 
+# How often it does so before it wants to hear the wake word again. This also ends a talk with a television.
+most_follow_ups = 4
+
 # Let the wake word interrupt an answer. Only for a microphone that removes the echo of the loudspeaker by itself.
 # With any other one, press the space bar.
 interrupt_by_voice = false

@@ -5,10 +5,15 @@ They are installed for the comparison only (see evaluation/README.md). The progr
 
 import os
 from collections.abc import Callable
+from functools import cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import NDArray
+
+if TYPE_CHECKING:
+    from room_voice.ears import LocalEars
 
 RATE = 16_000
 STEP = 1280
@@ -57,11 +62,17 @@ def openwakeword() -> Score:
     return lambda block: float(next(iter(model.predict(block).values())))
 
 
-def room_voice() -> Score:
-    """What the program uses: the first two together."""
+@cache
+def _own_ears() -> "LocalEars":
     from room_voice.ears import LocalEars
 
-    ears = LocalEars(MODELS / "livekit" / "hey_jarvis.onnx", 0.5)
+    return LocalEars(MODELS / "livekit" / "hey_jarvis.onnx", 0.5)
+
+
+def room_voice() -> Score:
+    """What the program uses: the first two together."""
+    ears = _own_ears()
+    ears.forget()
     return lambda block: ears.score(block.tobytes())
 
 

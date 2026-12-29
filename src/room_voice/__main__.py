@@ -107,6 +107,7 @@ def _run(arguments: argparse.Namespace) -> int:
     manner = Manner(
         rules=Rules(silence_seconds=settings.silence_seconds),
         follow_up_seconds=settings.follow_up_seconds,
+        most_follow_ups=settings.most_follow_ups,
         interrupt_by_voice=settings.interrupt_by_voice,
         quiet_hours=QuietHours(settings.quiet_from, settings.quiet_to),
         news_after_silence_seconds=settings.news_after_silence_seconds,

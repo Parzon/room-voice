@@ -41,7 +41,7 @@ class Manner:
 
     rules: Rules = field(default_factory=Rules)
     follow_up_seconds: float = 6.0
-    most_follow_ups: int = 8
+    most_follow_ups: int = 4
     interrupt_by_voice: bool = False
     quiet_hours: QuietHours | None = None
     news_after_silence_seconds: float = 20.0
